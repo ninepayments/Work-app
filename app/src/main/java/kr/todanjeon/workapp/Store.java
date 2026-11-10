@@ -727,6 +727,33 @@ final class Store {
         }
     }
 
+    /** 업무 담당: assignee(대표, 예전 앱 호환) + with(함께 담당, 여러 명). 웹 taskWho·taskHas 와 같음 */
+    static List<Integer> taskWho(JSONObject t) {
+        List<Integer> r = new ArrayList<>();
+        int a = t.optInt("assignee");
+        if (a != 0) r.add(a);
+        JSONArray w = t.optJSONArray("with");
+        for (int i = 0; w != null && i < w.length(); i++) {
+            int x = w.optInt(i);
+            if (x != 0 && !r.contains(x)) r.add(x);
+        }
+        return r;
+    }
+
+    static boolean taskHas(JSONObject t, int u) {
+        return t != null && u != 0 && taskWho(t).contains(u);
+    }
+
+    String namesOf(List<Integer> ids) {
+        List<String> n = new ArrayList<>();
+        for (int x : ids) n.add(userName(x));
+        return android.text.TextUtils.join(", ", n);
+    }
+
+    String whoNames(JSONObject t) {
+        return namesOf(taskWho(t));
+    }
+
     void log(JSONObject t, int who, String text) {
         try {
             JSONObject h = new JSONObject();
