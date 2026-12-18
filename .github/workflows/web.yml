@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # 회귀 점검용 Playwright 가 아직 26.04 를 지원하지 않음(2026-12-18)
     environment:
       name: github-pages
       url: ${{ steps.dep.outputs.page_url }}
