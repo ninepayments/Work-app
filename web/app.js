@@ -2,7 +2,7 @@
 /* 나인패밀리 웹앱 — 앱과 같은 Firebase(nine-family)를 쓴다. 문서는 {j: JSON문자열, u: 시각} 형식. */
 const CFG = {apiKey: 'AIzaSyCsA-M6QGGGk0owyDXzziv1X79TqF5NptI', authDomain: 'nine-family.firebaseapp.com', projectId: 'nine-family',
   storageBucket: 'nine-family.firebasestorage.app', messagingSenderId: '48232341344', appId: '1:48232341344:web:19be016c9c1c1de5a34805'};
-const VERSION = '웹 0.7.2';
+const VERSION = '웹 0.7.3';
 const APPCHECK_KEY = ''; // App Check(reCAPTCHA v3) 사이트 키. 비어 있으면 App Check 를 켜지 않는다. 키를 지어내지 말고 Firebase 콘솔 → App Check 에서 만든 값을 넣을 것
 const DEMO = location.hash === '#demo';
 const COLLS = ['users', 'tasks', 'notices', 'projects', 'events', 'merchants', 'rooms', 'msgs', 'profiles', 'mlogs', 'config', 'stock', 'contracts', 'deposits', 'costs', 'reports', 'library', 'contacts'];
@@ -13,6 +13,23 @@ const typeSelHTML = ty => { const [a, b] = typeSplit(ty); const ts = TYPES.inclu
   return '<label class="fl" for="f_ty">종류</label><select id="f_ty">' + ts.map(x => '<option' + (x === a ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select>' +
     '<div id="f_ty2w" style="display:' + (a === '서류 접수' ? 'block' : 'none') + '"><label class="fl" for="f_ty2">서류 종류</label><select id="f_ty2"><option value="">(고르지 않음)</option>' + DOC_SUBS.map(x => '<option' + (x === b ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>'; };
 const typeVal = () => { const a = $('#f_ty').value, b = $('#f_ty2') ? $('#f_ty2').value : ''; return a === '서류 접수' && b ? a + ' · ' + b : a; };
+// 업무 담당: assignee(대표 담당, 예전 앱 호환) + with(함께 담당, 여러 명). 함께 담당도 내 업무로 보이고 상태를 같이 바꾼다 (앱 Store.taskHas 와 같음)
+const taskWho = t => [t.assignee].concat(t.with || []).filter((v, i, a) => v && a.indexOf(v) === i);
+const taskHas = (t, u) => !!t && (t.assignee === u || (t.with || []).includes(u));
+const isMyTask = t => taskHas(t, S.uid);
+const whoNames = t => taskWho(t).map(uname).join(', ');
+const seenByMe = t => t.assignee === S.uid ? !!t.seenAt : (t.seenBy || []).includes(S.uid);
+function markSeen(t) { // 미확인 업무를 담당자(함께 담당 포함)가 처음 열면 기록
+  if (t.status !== '지시됨' || !isMyTask(t) || seenByMe(t)) return;
+  if (t.assignee === S.uid) t.seenAt = nowStr(); else (t.seenBy = t.seenBy || []).push(S.uid);
+  tlog(t, '담당자가 열어봄'); put('tasks', t);
+}
+// 담당 직원 여러 명 고르기 (눌러서 켜고 끄기)
+const TYPES_FLAT = TYPES.flatMap(x => x === '서류 접수' ? DOC_SUBS.map(d => x + ' · ' + d).concat([x]) : [x]);
+const whoPickHTML = (id, staff, sel) => '<div class="pills whopick" id="' + id + '">' + staff.map(u => '<button type="button" class="pill wpk' + (sel.includes(u.id) ? ' on' : '') + '" data-id="' + u.id + '">' + esc(u.name) + '</button>').join('') + '</div>';
+const whoGet = el => el ? Array.from(el.querySelectorAll('.wpk.on')).map(b => Number(b.dataset.id)) : [];
+const whoSet = (el, ids) => { if (el) el.querySelectorAll('.wpk').forEach(b => b.classList.toggle('on', ids.includes(Number(b.dataset.id)))); };
+const wireWho = el => { if (el) el.querySelectorAll('.wpk').forEach(b => b.onclick = () => b.classList.toggle('on')); };
 const wireTypeSel = () => { const el = $('#f_ty'); if (el) el.addEventListener('change', () => { $('#f_ty2w').style.display = el.value === '서류 접수' ? 'block' : 'none'; }); };
 const KINDS = ['방문A/S', '원격A/S', '전화응대', '용지신청', '기타'];
 // 업무 요청 '가맹점 요청사항' 빠른 선택 버튼 — 관리자가 ☰ → 관리자 → 빠른 선택 버튼에서 바꾼다 (config key 'req_quick')
@@ -211,7 +228,7 @@ function watchNew(coll, o, prev) {
     const r = byId('rooms', o.room); notify('💬 ' + (r ? roomTitle(r) : '채팅'), wname(o) + ': ' + msgText(o), () => { S.tab = 'chat'; S.sub = ''; S.room = o.room; render(); }, roomMuted(o.room) ? '' : '나인톡');
   }
   if (!pushTaskOn()) return; // 아래는 업무 쪽 알림
-  if (coll === 'tasks' && o.assignee === S.uid && o.status === '지시됨' && o.creator !== S.uid && (!prev || prev.assignee !== S.uid)) {
+  if (coll === 'tasks' && taskHas(o, S.uid) && o.status === '지시됨' && o.creator !== S.uid && (!prev || !taskHas(prev, S.uid))) {
     notify('📋 새 업무', o.title + ' (' + uname(o.creator) + ')', () => { S.tab = 'task'; S.sub = ''; render(); ACT.task(o.id); }, o.preq ? '물품요청이 들어왔습니다' : '업무가 배정되었습니다');
   }
   if (coll === 'tasks' && o.preq && o.creator === S.uid && prev && prev.preq && prev.preq.stage !== '발송함' && o.preq.stage === '발송함') {
@@ -484,7 +501,7 @@ function npTaskHTML() {
     it.slice(0, 8).map(x => '<button class="npitem" data-act="npOpen" data-arg="' + esc(x.path || '/') + '"><span class="grow"><b>' + esc(x.title || '(제목 없음)') + '</b><small>' + esc([x.kind, x.drafter ? '기안 ' + x.drafter : '', (x.at || '').slice(5, 16).replace('T', ' ')].filter(Boolean).join(' · ')) + '</small></span><span class="go">결재 ›</span></button>').join('') +
     (it.length > 8 ? '<div class="sub" style="margin:6px 0 0">그 밖에 ' + (it.length - 8) + '건 — 나인패스에서 확인해 주세요</div>' : '') + '</div>';
 }
-function newTaskCount() { return list('tasks').filter(t => t.assignee === S.uid && t.status === '지시됨').length + list('tasks').filter(t => t.preq && t.preq.stage === '발송함' && t.creator === S.uid).length; } // 물품요청이 발송되면 요청한 사람에게 '입고 확인' 알림
+function newTaskCount() { return list('tasks').filter(t => isMyTask(t) && t.status === '지시됨').length + list('tasks').filter(t => t.preq && t.preq.stage === '발송함' && t.creator === S.uid).length; } // 물품요청이 발송되면 요청한 사람에게 '입고 확인' 알림
 function bodyHTML() {
   const k = S.sub || S.tab, wide = isWide();
   if (wide && S.menu) return '<div class="scroll menupg"><div class="col">' + viewMenu(true) + '</div></div>';
@@ -641,9 +658,9 @@ function stColor(s) { return {'지시됨': ['#fff1db', '#8a5200'], '진행중': 
 function viewTasks(noHero) {
   const all = list('tasks'); const today = todayStr();
   let open = 0, done = 0, fresh = 0, doing = 0, held = 0;
-  all.forEach(t => { if (t.assignee !== S.uid) return; if (t.status === '완료') { if ((t.doneAt || '').startsWith(today)) done++; } else { open++; if (t.status === '지시됨') fresh++; if (t.status === '진행중' || t.status === '확인함') doing++; if (t.status === '보류') held++; } });
+  all.forEach(t => { if (!isMyTask(t)) return; if (t.status === '완료') { if ((t.doneAt || '').startsWith(today)) done++; } else { open++; if (t.status === '지시됨') fresh++; if (t.status === '진행중' || t.status === '확인함') doing++; if (t.status === '보류') held++; } });
   const ratio = open + done ? Math.round(100 * done / (open + done)) : 0;
-  const scope = all.filter(t => (S.showAll && can('task_view_all')) || t.assignee === S.uid);
+  const scope = all.filter(t => (S.showAll && can('task_view_all')) || isMyTask(t));
   const F = ['미완료', '미확인', '진행중', '보류', '완료'], FS = ['', '지시됨', '진행중', '보류', '완료'];
   const norm = t => t.status === '확인함' ? '진행중' : t.status;
   const cnt = F.map((f, i) => scope.filter(t => i === 0 ? norm(t) !== '완료' : norm(t) === FS[i]).length);
@@ -658,7 +675,7 @@ function viewTasks(noHero) {
 function taskCard(t) {
   const s = ST[t.status] || t.status; const c = stColor(t.status === '확인함' ? '진행중' : t.status);
   const ty = (t.type || '기타').replace('신규 ', '').replace('영업 방문', '영업').replace('서류 접수 · 카드사신규', '카드').replace('서류 접수 · 큐밴등록', '큐밴').replace('서류 접수', '서류').replace('카드사 서류', '카드').replace('카드사서류', '카드').replace('큐밴등록', '큐밴').slice(0, 2);
-  return '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="row"><div class="tile">' + esc(ty) + '</div><div class="grow"><div class="t1">' + esc(t.title) + '</div><div class="t2">' + esc((t.client ? t.client + ' · ' : '') + uname(t.assignee) + (t.due ? ' · ' + t.due : '')) + '</div></div><span class="chip" style="background:' + c[0] + ';color:' + c[1] + '">' + s + '</span></div></div>';
+  return '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="row"><div class="tile">' + esc(ty) + '</div><div class="grow"><div class="t1">' + esc(t.title) + '</div><div class="t2">' + esc((t.client ? t.client + ' · ' : '') + whoNames(t) + (t.due ? ' · ' + t.due : '')) + '</div></div><span class="chip" style="background:' + c[0] + ';color:' + c[1] + '">' + s + '</span></div></div>';
 }
 ACT.scope = a => { S.showAll = a === '1'; render(); };
 ACT.tfilter = a => { S.taskFilter = Number(a); render(); };
@@ -666,12 +683,14 @@ function tlog(t, text) { (t.history = t.history || []).push({t: nowStr(), who: S
 ACT.task = id => {
   const t = byId('tasks', id); if (!t) return;
   if (t.preq) return ACT.preq(id);
-  if (t.status === '지시됨' && t.assignee === S.uid && !t.seenAt) { t.seenAt = nowStr(); tlog(t, '담당자가 열어봄'); put('tasks', t); }
-  const own = t.assignee === S.uid || can('staff_manage'); // 상태 변경: 담당자 본인 또는 최고관리자 (앱과 같음)
+  markSeen(t);
+  const own = isMyTask(t) || can('staff_manage'); // 상태 변경: 담당자(함께 담당 포함) 또는 최고관리자 (앱과 같음)
+  const grp = t.grp ? list('tasks').filter(x => x.grp === t.grp && x.id !== t.id) : [];
   const ln = (k, v) => v ? '<div class="line"><b>' + k + '</b><div>' + esc(v) + '</div></div>' : '';
   const ph = (t.phone || '').replace(/[^0-9+*#]/g, '');
   modal('<h3>' + esc(t.title) + '</h3><div class="sub" style="font-weight:700">' + esc(t.type) + ' · ' + (ST[t.status] || t.status) + '</div>' +
-    ln('거래처', t.client) + (ph ? '<div class="line"><b>전화</b><a href="tel:' + ph + '">' + esc(t.phone) + '</a></div>' : '') + ln('주소', t.addr) + ln('기한', t.due) + ln('담당', uname(t.assignee)) + ln('요청한 사람', uname(t.creator)) + ln('열어본 시각', t.seenAt) + ln('가맹점 요청사항', t.req) + ln('메모', t.memo) + ln(t.req || t.merchant ? '처리결과' : '완료 메시지', t.doneMsg) + (t.mlog && byId('mlogs', t.mlog) ? '<div class="sub" style="color:var(--green)">✔ 가맹점 응대 기록에도 남았어요.</div>' : '') +
+    ln('거래처', t.client) + (ph ? '<div class="line"><b>전화</b><a href="tel:' + ph + '">' + esc(t.phone) + '</a></div>' : '') + ln('주소', t.addr) + ln('기한', t.due) + ln(taskWho(t).length > 1 ? '담당 (' + taskWho(t).length + '명)' : '담당', whoNames(t)) + ln('요청한 사람', uname(t.creator)) + ln('열어본 시각', t.seenAt) + ln('가맹점 요청사항', t.req) + ln('메모', t.memo) + ln(t.req || t.merchant ? '처리결과' : '완료 메시지', t.doneMsg) + (t.mlog && byId('mlogs', t.mlog) ? '<div class="sub" style="color:var(--green)">✔ 가맹점 응대 기록에도 남았어요.</div>' : '') +
+    (grp.length ? '<h2>같이 요청한 업무</h2>' + grp.map(x => '<div class="card" data-act="task" data-arg="' + x.id + '"><div class="t1">[' + esc(x.type) + '] ' + esc(x.title) + '</div><div class="t2">' + esc(whoNames(x) + ' · ' + (ST[x.status] || x.status)) + '</div></div>').join('') : '') +
     '<h2>처리 이력</h2>' + (t.history || []).map(h => '<div class="hist">' + esc(h.t + '  ' + uname(h.who) + '\n' + h.text) + '</div>').join('') +
     (own && t.status !== '완료' ? '<div class="btns" style="margin-top:12px">' + (t.status !== '진행중' && t.status !== '확인함' ? '<button class="btn tint" data-act="tstatus" data-arg="' + id + '|진행중">진행 시작</button>' : '') + '<button class="btn" data-act="thold" data-arg="' + id + '">보류·연기</button><button class="btn gold" data-act="tdone" data-arg="' + id + '">완료</button></div>' : '') +
     (own && t.status === '완료' ? '<button class="btn full" data-act="tstatus" data-arg="' + id + '|진행중">진행중으로 되돌리기</button>' : '') +
@@ -728,27 +747,31 @@ ACT.tdone = id => {
     put('tasks', t); render(); toast(mer ? '완료 처리하고 응대 기록에도 남겼어요.' : '완료 처리했어요.'); return true;
   }, '완료 처리');
 };
-const canEditTask = t => t.creator === S.uid || t.assignee === S.uid || can('staff_manage'); // 업무 내용 수정: 요청한 사람·담당자·최고관리자 (앱과 같음)
+const canEditTask = t => t.creator === S.uid || isMyTask(t) || can('staff_manage'); // 업무 내용 수정: 요청한 사람·담당자·최고관리자 (앱과 같음)
 ACT.tedit = id => { const t = byId('tasks', id); if (t && canEditTask(t)) { closeModal(); ACT.newTask(null, id); } };
 ACT.newTask = (draft, editId) => {
   const et = editId ? byId('tasks', editId) : null;
-  const staff = list('users').filter(u => u.active !== false && (can('task_assign') || u.id === S.uid || (et && u.id === et.assignee)));
+  const staff = list('users').filter(u => u.active !== false && (can('task_assign') || u.id === S.uid || (et && taskHas(et, u.id))));
   formModal(et ? '업무 수정' : '업무 요청', '<label class="fl" for="f_t1">업무 제목 (필수)</label><input id="f_t1" placeholder="예: A마트 포스 설치">' + typeSelHTML(et ? et.type : TYPES[0]) + MP_FILL +
     '<label class="fl" for="f_c">거래처 (상호)</label><input id="f_c" placeholder="가맹점을 고르면 자동으로 채워져요"><label class="fl" for="f_p">매장 전화</label><input id="f_p" type="tel" placeholder="예: 062-123-4567"><label class="fl" for="f_a">매장 주소</label><input id="f_a" placeholder="예: 광주 동구 …">' +
     '<label class="fl" for="f_rq">가맹점 요청사항 (빠른 선택 + 직접 입력 — 완료하면 처리결과와 함께 응대 기록에 남아요)</label><div class="pills" style="margin-top:4px">' + reqQuick().map(w => '<button type="button" class="pill rqq" data-w="' + w + '">＋ ' + w + '</button>').join('') + '</div><textarea id="f_rq" placeholder="예: 카드 결제가 안 된다고 함, 영수증 출력 안 됨"></textarea>' +
-    '<label class="fl" for="f_d">기한 날짜 (선택 — 고르면 일정 달력에도 표시돼요)</label><input id="f_d" type="date"><label class="fl" for="f_tm">기한 시간 (선택)</label>' + timeSel('f_tm') + '<label class="fl" for="f_m">메모</label><textarea id="f_m" placeholder="메모"></textarea><label class="fl" for="f_w">담당 직원</label><select id="f_w">' + staff.map(u => '<option value="' + u.id + '"' + (u.id === S.uid ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select>', () => {
+    '<label class="fl" for="f_d">기한 날짜 (선택 — 고르면 일정 달력에도 표시돼요)</label><input id="f_d" type="date"><label class="fl" for="f_tm">기한 시간 (선택)</label>' + timeSel('f_tm') + '<label class="fl" for="f_m">메모</label><textarea id="f_m" placeholder="메모"></textarea><label class="fl">담당 직원 (여러 명 고르면 모두에게 보여요 — 처음 고른 사람이 대표)</label>' + whoPickHTML('f_w', staff, [S.uid]) +
+    (et ? '' : '<div id="f_more"></div><button type="button" class="btn tint full" id="f_addln">＋ 업무 나눠서 담당 더 정하기 (예: 카드 접수는 A, 물품 구매 요청은 B)</button>'), () => {
     const ti = $('#f_t1').value.trim(); if (!ti) return warn('업무 제목을 입력해 주세요.');
-    const d = $('#f_d').value, tm = $('#f_tm').value; const as = Number($('#f_w').value);
+    const d = $('#f_d').value, tm = $('#f_tm').value; const ws = wOrder(whoGet($('#f_w'))); if (!ws.length) return warn('담당 직원을 한 명 이상 골라 주세요.'); const as = ws[0], wt = ws.slice(1);
+    const more = et ? [] : moreLines(); if (more.some(x => x === null)) return;
     if (et) { // 수정: 바뀐 칸만 처리 이력에 남긴다
       const t = byId('tasks', editId); if (!t) return true;
       const tv = typeVal(), keepTy = typeSplit(t.type).join('|') === typeSplit(tv).join('|'); // 종류를 안 바꿨으면 저장된 값(예전 '카드사서류' 등) 그대로
       const nv = {title: ti, type: keepTy ? t.type : tv, client: $('#f_c').value.trim(), phone: $('#f_p').value.trim(), addr: $('#f_a').value.trim(), due: d ? d + (tm ? ' ' + tm : '') : '', memo: $('#f_m').value.trim(), req: reqClean($('#f_rq').value), assignee: as};
       const NM = {title: '제목', type: '종류', client: '거래처', phone: '전화', addr: '주소', due: '기한', memo: '메모', req: '요청사항', assignee: '담당'};
       const ch = Object.keys(nv).filter(k => (t[k] || '') !== (nv[k] || ''));
+      const whoCh = taskWho(t).join() !== ws.join(); if (whoCh && !ch.includes('assignee')) ch.push('assignee');
       if (pickedMer && pickedMer.name === nv.client && t.merchant !== pickedMer.id) { t.merchant = pickedMer.id; ch.push('merchant'); }
       else if (t.merchant && nv.client !== t.client) { const m0 = byId('merchants', t.merchant); if (!m0 || m0.name !== nv.client) t.merchant = 0; }
       if (!ch.length) { toast('바뀐 내용이 없어요.'); return true; }
-      if (nv.assignee !== t.assignee) { tlog(t, '담당 변경 ' + uname(t.assignee) + ' → ' + uname(nv.assignee)); if (t.status === '지시됨') t.seenAt = ''; }
+      if (whoCh) { tlog(t, '담당 변경 ' + whoNames(t) + ' → ' + ws.map(uname).join(', ')); if (t.status === '지시됨') { if (nv.assignee !== t.assignee) t.seenAt = ''; t.seenBy = (t.seenBy || []).filter(x => wt.includes(x)); } }
+      if (wt.length) nv.with = wt; else delete t.with;
       if (nv.due !== (t.due || '')) tlog(t, '일정 변경 ' + (t.due || '없음') + ' → ' + (nv.due || '없음'));
       const rest = ch.filter(k => k !== 'assignee' && k !== 'due').map(k => NM[k] || '가맹점');
       if (rest.length) tlog(t, '내용 수정: ' + rest.join(', '));
@@ -756,30 +779,53 @@ ACT.newTask = (draft, editId) => {
       if (d) { const p = d.split('-'); S.calY = +p[0]; S.calM = +p[1]; S.calSel = d; }
       render(); toast('업무를 고쳤어요.'); return true;
     }
-    const t = create('tasks', {title: ti, type: typeVal(), client: $('#f_c').value.trim(), phone: $('#f_p').value.trim(), addr: $('#f_a').value.trim(), due: d ? d + (tm ? ' ' + tm : '') : '', memo: $('#f_m').value.trim(), req: reqClean($('#f_rq').value), merchant: pickedMer && pickedMer.name === $('#f_c').value.trim() ? pickedMer.id : 0, assignee: as, creator: S.uid, status: '지시됨', history: []});
-    tlog(t, '업무 요청 → ' + uname(as)); put('tasks', t);
-    if (t.type.includes('서류')) postToRoom('서류접수', '📄 서류 업무 · ' + ti + (t.client ? ' · ' + t.client : '') + '\n담당 ' + uname(as) + ' · 요청 ' + uname(S.uid) + (t.due ? ' · 기한 ' + t.due : '')); // 앱과 같은 자동 알림
+    const base = {client: $('#f_c').value.trim(), phone: $('#f_p').value.trim(), addr: $('#f_a').value.trim(), due: d ? d + (tm ? ' ' + tm : '') : '', memo: $('#f_m').value.trim(), req: reqClean($('#f_rq').value), merchant: pickedMer && pickedMer.name === $('#f_c').value.trim() ? pickedMer.id : 0, creator: S.uid, status: '지시됨', history: []};
+    const lines = [{title: ti, type: typeVal(), ws}].concat(more.map(x => ({title: x.title || ti + ' · ' + x.type, type: x.type, ws: x.ws})));
+    const grp = lines.length > 1 ? Date.now() : 0; const who = [];
+    lines.forEach(L => {
+      const t = create('tasks', Object.assign({}, base, {title: L.title, type: L.type, assignee: L.ws[0], history: []}, L.ws.length > 1 ? {with: L.ws.slice(1)} : {}, grp ? {grp} : {}));
+      tlog(t, '업무 요청 → ' + L.ws.map(uname).join(', ')); put('tasks', t); L.ws.forEach(u => { if (!who.includes(u)) who.push(u); });
+      if (t.type.includes('서류')) postToRoom('서류접수', '📄 서류 업무 · ' + t.title + (t.client ? ' · ' + t.client : '') + '\n담당 ' + L.ws.map(uname).join(', ') + ' · 요청 ' + uname(S.uid) + (t.due ? ' · 기한 ' + t.due : '')); // 앱과 같은 자동 알림
+    });
     if (d) { const p = d.split('-'); S.calY = +p[0]; S.calM = +p[1]; S.calSel = d; }
-    render(); toast(uname(as) + '님에게 업무를 요청했습니다.'); return true;
+    render(); toast((lines.length > 1 ? '업무 ' + lines.length + '건을 ' : '') + who.map(uname).join(', ') + '님에게 업무를 요청했습니다.'); return true;
   }, et ? '저장' : '요청하기');
-  wireTypeSel();
+  wireTypeSel(); wireWho($('#f_w'));
+  const order = [S.uid]; // 누른 순서 = 대표 담당 순서
+  $('#f_w').querySelectorAll('.wpk').forEach(b => b.addEventListener('click', () => { const id = Number(b.dataset.id); const i = order.indexOf(id); if (i >= 0) order.splice(i, 1); if (b.classList.contains('on')) order.push(id); }));
+  const wOrder = ids => order.filter(x => ids.includes(x)).concat(ids.filter(x => !order.includes(x)));
+  const addLine = v => { // 나눠서 정하는 업무 한 줄: 종류 + 내용 + 담당(여러 명)
+    const box = $('#f_more'); if (!box) return; v = v || {};
+    const el = document.createElement('div'); el.className = 'card tline'; el.style.cursor = 'default';
+    el.innerHTML = '<div class="row"><b class="grow">추가 업무</b><button type="button" class="btn tl_x" style="padding:4px 10px">✕ 빼기</button></div><label class="fl">종류</label><select class="tl_ty">' + TYPES_FLAT.map(x => '<option' + (x === (v.type || '기타') ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select><label class="fl">업무 내용 (비우면 “제목 · 종류”)</label><input class="tl_t" placeholder="예: 물품 구매 요청"><label class="fl">담당 직원</label>' + whoPickHTML('', staff, v.ws || []);
+    box.appendChild(el); el.querySelector('.tl_t').value = v.title || ''; wireWho(el.querySelector('.whopick'));
+    el.querySelector('.tl_x').onclick = () => el.remove();
+  };
+  const moreLines = () => Array.from(document.querySelectorAll('#modal .tline')).map(el => {
+    const ws = whoGet(el.querySelector('.whopick')); const title = el.querySelector('.tl_t').value.trim(), type = el.querySelector('.tl_ty').value;
+    if (!ws.length) { warn('추가 업무(' + (title || type) + ')의 담당 직원을 골라 주세요.'); return null; }
+    return {title, type, ws};
+  });
+  if ($('#f_addln')) $('#f_addln').onclick = () => addLine();
   let pickedMer = null;
   const syncQ = () => { const v = $('#f_rq').value; document.querySelectorAll('#modal .rqq').forEach(b => b.classList.toggle('on', v.includes(b.dataset.w))); };
   document.querySelectorAll('#modal .rqq').forEach(b => b.onclick = () => { const el = $('#f_rq'); el.value = toggleWord(el.value, b.dataset.w); syncQ(); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   $('#f_rq').addEventListener('input', syncQ);
   const pick = wireMerchantPicker(m => { pickedMer = m; const n = mNums(m); $('#f_c').value = m.name || ''; $('#f_p').value = n.phone || n.mobile || ''; $('#f_a').value = m.addr || ''; });
-  const ids = ['f_t1', 'f_ty', 'f_ty2', 'f_c', 'f_p', 'f_a', 'f_rq', 'f_d', 'f_tm', 'f_m', 'f_w'];
+  const ids = ['f_t1', 'f_ty', 'f_ty2', 'f_c', 'f_p', 'f_a', 'f_rq', 'f_d', 'f_tm', 'f_m'];
   S.mpNew = q => { // 가맹점이 없으면 여기서 바로 등록 → 저장하면 이 업무 창으로 돌아와 자동 연결
     const d = {}; ids.forEach(k => { const el = $('#' + k); if (el) d[k] = el.value; });
+    d.ws = wOrder(whoGet($('#f_w'))); d.more = Array.from(document.querySelectorAll('#modal .tline')).map(el => ({title: el.querySelector('.tl_t').value, type: el.querySelector('.tl_ty').value, ws: whoGet(el.querySelector('.whopick'))}));
     newMerchantThen(q, m => { ACT.newTask(Object.assign(d, {mer: m.id}), editId); }, () => ACT.newTask(d, editId));
   };
   if (et && !draft) { // 수정: 지금 값으로 채운다
     const dd = (et.due || '').split(' ');
-    const v = {f_t1: et.title, f_c: et.client, f_p: et.phone, f_a: et.addr, f_rq: et.req, f_d: dd[0] || '', f_tm: dd[1] || '', f_m: et.memo, f_w: String(et.assignee)};
+    const v = {f_t1: et.title, f_c: et.client, f_p: et.phone, f_a: et.addr, f_rq: et.req, f_d: dd[0] || '', f_tm: dd[1] || '', f_m: et.memo};
     Object.keys(v).forEach(k => { const el = $('#' + k); if (el && v[k] != null) el.value = v[k]; }); syncQ();
+    const w0 = taskWho(et); whoSet($('#f_w'), w0); order.splice(0, order.length, ...w0);
     const m = et.merchant && byId('merchants', et.merchant); if (m) { pickedMer = m; const sel = $('#mpSel'); if (sel) { sel.className = 'picked'; sel.style.display = ''; sel.innerHTML = '✔ <b>' + esc(m.name) + '</b>' + (m.bizno ? ' · ' + esc(m.bizno) : ''); } }
   }
-  if (draft) { ids.forEach(k => { const el = $('#' + k); if (el && draft[k] != null) el.value = draft[k]; }); syncQ(); const m = draft.mer && byId('merchants', draft.mer); if (m) pick(m); const w2 = $('#f_ty2w'); if (w2) w2.style.display = $('#f_ty').value === '서류 접수' ? 'block' : 'none'; }
+  if (draft) { ids.forEach(k => { const el = $('#' + k); if (el && draft[k] != null) el.value = draft[k]; }); syncQ(); if (draft.ws) { whoSet($('#f_w'), draft.ws); order.splice(0, order.length, ...draft.ws); } (draft.more || []).forEach(addLine); const m = draft.mer && byId('merchants', draft.mer); if (m) pick(m); const w2 = $('#f_ty2w'); if (w2) w2.style.display = $('#f_ty').value === '서류 접수' ? 'block' : 'none'; }
 };
 
 // ---------- 프로젝트 ----------
@@ -828,7 +874,7 @@ function viewCalendar() {
   const ev = {};
   const add = (d, o) => { if (d) (ev[d] = ev[d] || []).push(o); };
   list('events').forEach(e => add(e.date, {kind: 'e', t: e.title, time: e.time, sub: e.place, who: e.who, id: e.id}));
-  list('tasks').forEach(t => { if (t.due && t.status !== '완료' && (S.showAll || t.assignee === S.uid || can('task_view_all'))) add(t.due.slice(0, 10), {kind: 't', t: t.title, time: t.due.length > 10 ? t.due.slice(11, 16) : '', sub: uname(t.assignee) + ' · ' + (ST[t.status] || t.status), id: t.id}); });
+  list('tasks').forEach(t => { if (t.due && t.status !== '완료' && (S.showAll || isMyTask(t) || can('task_view_all'))) add(t.due.slice(0, 10), {kind: 't', t: t.title, time: t.due.length > 10 ? t.due.slice(11, 16) : '', sub: whoNames(t) + ' · ' + (ST[t.status] || t.status), id: t.id}); });
   const first = new Date(S.calY, S.calM - 1, 1).getDay(); const days = new Date(S.calY, S.calM, 0).getDate();
   let cells = ''; for (let i = 0; i < first; i++) cells += '<td></td>';
   for (let d = 1; d <= days; d++) {
@@ -1466,7 +1512,7 @@ ACT.merchant = id => {
 };
 function openTasksOf(m) { // 이 가맹점에 걸린 아직 안 끝난 업무
   const ts = list('tasks').filter(t => t.status !== '완료' && (t.merchant === m.id || (!t.merchant && t.client && t.client.trim() === (m.name || '').trim())));
-  return ts.length ? '<h2>📋 진행 중인 업무 (' + ts.length + '건)</h2>' + ts.map(t => '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="t1">[' + esc(t.type) + '] ' + esc(t.title) + '</div><div class="t2">' + esc(uname(t.assignee) + ' · ' + (ST[t.status] || t.status) + (t.due ? ' · ' + t.due : '')) + '</div>' + (t.req ? '<div style="font-size:13px;margin-top:4px">요청: ' + esc(t.req) + '</div>' : '') + '</div>').join('') : '';
+  return ts.length ? '<h2>📋 진행 중인 업무 (' + ts.length + '건)</h2>' + ts.map(t => '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="t1">[' + esc(t.type) + '] ' + esc(t.title) + '</div><div class="t2">' + esc(whoNames(t) + ' · ' + (ST[t.status] || t.status) + (t.due ? ' · ' + t.due : '')) + '</div>' + (t.req ? '<div style="font-size:13px;margin-top:4px">요청: ' + esc(t.req) + '</div>' : '') + '</div>').join('') : '';
 }
 function logCard(g, act) {
   const [a, id, mid] = act.split('|');
@@ -2504,9 +2550,9 @@ function viewHistory() {
   return '<h1>지난 업무 기록</h1><div class="sub">' + (can('history_all') ? '완료된 모든 업무를 찾아봐요.' : '내가 맡아 완료한 업무를 찾아봐요.') + '</div><input id="hq" data-q="hq" placeholder="🔍 제목·거래처·담당자·완료 메시지 (초성 가능)" value="' + esc(S.hq || '') + '"><div class="qres" data-for="hq">' + historyList() + '</div>';
 }
 function historyList() {
-  const ls = list('tasks').filter(t => t.status === '완료' && (can('history_all') || t.assignee === S.uid) && kmatch((t.title || '') + ' ' + (t.client || '') + ' ' + uname(t.assignee) + ' ' + (t.doneMsg || ''), S.hq || ''))
+  const ls = list('tasks').filter(t => t.status === '완료' && (can('history_all') || isMyTask(t)) && kmatch((t.title || '') + ' ' + (t.client || '') + ' ' + whoNames(t) + ' ' + (t.doneMsg || ''), S.hq || ''))
     .sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
-  return '<div class="sub" style="font-weight:700">' + ls.length + '건</div>' + (ls.length ? ls.slice(0, 200).map(t => '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="t1">[' + esc(t.type) + '] ' + esc(t.title) + '</div><div class="t2">' + esc((t.client ? t.client + ' · ' : '') + uname(t.assignee) + ' · 완료 ' + (t.doneAt || '')) + '</div>' + (t.doneMsg ? '<div style="color:var(--green);font-size:13px;margin-top:4px">' + esc(t.doneMsg) + '</div>' : '') + '</div>').join('') : '<div class="empty">완료된 업무 이력이 없습니다.</div>');
+  return '<div class="sub" style="font-weight:700">' + ls.length + '건</div>' + (ls.length ? ls.slice(0, 200).map(t => '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="t1">[' + esc(t.type) + '] ' + esc(t.title) + '</div><div class="t2">' + esc((t.client ? t.client + ' · ' : '') + whoNames(t) + ' · 완료 ' + (t.doneAt || '')) + '</div>' + (t.doneMsg ? '<div style="color:var(--green);font-size:13px;margin-top:4px">' + esc(t.doneMsg) + '</div>' : '') + '</div>').join('') : '<div class="empty">완료된 업무 이력이 없습니다.</div>');
 }
 
 // ---------- 일일보고 · 실적 보고서 (앱과 같은 reports 문서: kind daily/perf, who, date, text) ----------
@@ -2515,7 +2561,7 @@ const findReport = (kind, who, date) => list('reports').find(r => r.kind === kin
 function addDays(ymd, n) { const d = new Date(ymd + 'T00:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function dailyAuto(date, who) {
   const lines = []; let n = 0, cn = 0;
-  list('tasks').forEach(t => { if (t.assignee === who && (t.doneAt || '').startsWith(date)) { n++; lines.push('· 완료 업무: [' + t.type + '] ' + t.title + (t.client ? ' (' + t.client + ')' : '')); } });
+  list('tasks').forEach(t => { if (taskHas(t, who) && (t.doneAt || '').startsWith(date)) { n++; lines.push('· 완료 업무: [' + t.type + '] ' + t.title + (t.client ? ' (' + t.client + ')' : '')); } });
   list('contracts').forEach(c => { if (c.who === who && c.date === date) { cn++; lines.push('· 신규 계약: ' + c.client + ' / ' + c.kind); } });
   return !n && !cn ? '(자동 집계: 오늘 완료한 업무·올린 계약 없음)' : '(자동 집계) 완료 업무 ' + n + '건 · 신규 계약 ' + cn + '건\n' + lines.join('\n');
 }
@@ -3327,12 +3373,12 @@ ACT.logout = () => askConfirm('로그아웃할까요?', '', '로그아웃', logo
 // ---------- PC 왼쪽 칸 (채팅처럼 넓은 화면의 왼쪽 여백을 쓰는 곁가지 목록) ----------
 function recentMerchants() { try { return JSON.parse(localStorage.getItem('nf_recentM') || '[]'); } catch (e) { return []; } }
 function rememberMerchant(id) { try { const r = recentMerchants().filter(x => x !== id); r.unshift(id); localStorage.setItem('nf_recentM', JSON.stringify(r.slice(0, 12))); } catch (e) {} }
-const sideTask = t => '<div class="sl" data-act="task" data-arg="' + t.id + '"><b>' + esc(t.title) + '</b><small>' + esc([t.client, t.assignee !== S.uid ? uname(t.assignee) : '', t.due ? t.due.slice(5) : ''].filter(Boolean).join(' · ')) + '</small>' + (t.status !== '완료' ? '<i class="st">' + esc(ST[t.status] || t.status) + '</i>' : '') + '</div>';
+const sideTask = t => '<div class="sl" data-act="task" data-arg="' + t.id + '"><b>' + esc(t.title) + '</b><small>' + esc([t.client, taskWho(t).filter(x => x !== S.uid).map(uname).join(', '), t.due ? t.due.slice(5) : ''].filter(Boolean).join(' · ')) + '</small>' + (t.status !== '완료' ? '<i class="st">' + esc(ST[t.status] || t.status) + '</i>' : '') + '</div>';
 const sideSec = (title, body, empty) => '<div class="ssec"><h3>' + title + '</h3>' + (body || '<div class="sub" style="margin:4px 0 0">' + empty + '</div>') + '</div>';
 function sideHTML(k) {
   const today = todayStr(), open = list('tasks').filter(t => t.status !== '완료');
-  const mine = open.filter(t => t.assignee === S.uid).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
-  const late = open.filter(t => t.due && t.due.slice(0, 10) < today && (t.assignee === S.uid || can('task_view_all'))).sort((a, b) => a.due.localeCompare(b.due));
+  const mine = open.filter(isMyTask).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  const late = open.filter(t => t.due && t.due.slice(0, 10) < today && (isMyTask(t) || can('task_view_all'))).sort((a, b) => a.due.localeCompare(b.due));
   const mnames = new Set(list('merchants').map(m => (m.name || '').trim())); const merTasks = open.filter(t => t.merchant || t.req || mnames.has((t.client || '').trim())).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
   const recentLogs = list('mlogs').sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || '').localeCompare(a.created || '')).slice(0, 12)
     .map(g => '<div class="sl" data-act="merchant" data-arg="' + g.merchant + '"><b>' + esc(g.mname || (byId('merchants', g.merchant) || {}).name || '') + '</b><small>' + esc((g.date || '').slice(5) + ' · ' + logKind(g.kind) + ' · ' + (logReq(g) || logRes(g) || '').slice(0, 30)) + '</small></div>').join('');
@@ -3341,7 +3387,7 @@ function sideHTML(k) {
   if (k === 'task') return '<h1>내 할 일</h1><button class="btn gold full" data-act="newTask">+ 업무 요청</button>' +
     (late.length ? sideSec('⏰ 기한 지난 업무 (' + late.length + ')', late.slice(0, 10).map(sideTask).join('')) : '') +
     sideSec('내가 맡은 업무 (' + mine.length + ')', mine.slice(0, 30).map(sideTask).join(''), '맡은 업무가 없어요.') +
-    sideSec('최근 완료', list('tasks').filter(t => t.status === '완료' && (t.assignee === S.uid || can('task_view_all'))).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 5).map(sideTask).join(''), '아직 없어요.');
+    sideSec('최근 완료', list('tasks').filter(t => t.status === '완료' && (isMyTask(t) || can('task_view_all'))).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || '')).slice(0, 5).map(sideTask).join(''), '아직 없어요.');
   if (k === 'project') {
     const ps = list('projects').sort((a, b) => pctOf(a) - pctOf(b) || (b.created || '').localeCompare(a.created || ''));
     return '<h1>프로젝트</h1><button class="btn gold full" data-act="newProject">+ 새 프로젝트</button>' +
@@ -3351,7 +3397,7 @@ function sideHTML(k) {
   if (k === 'calendar') {
     const wk = []; for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() + i); wk.push(d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())); }
     const dayRows = d => list('events').filter(e => e.date === d).map(e => '<div class="sl" data-act="event" data-arg="' + e.id + '"><b>' + esc((e.time ? e.time + ' ' : '') + e.title) + '</b>' + (e.place ? '<small>' + esc(e.place) + '</small>' : '') + '</div>').join('') +
-      open.filter(t => (t.due || '').startsWith(d) && (t.assignee === S.uid || can('task_view_all'))).map(sideTask).join('');
+      open.filter(t => (t.due || '').startsWith(d) && (isMyTask(t) || can('task_view_all'))).map(sideTask).join('');
     return '<h1>이번 주</h1>' + (can('staff_manage') ? '<button class="btn gold full" data-act="newEvent">+ 일정 추가</button>' : '') +
       wk.map((d, i) => { const r = dayRows(d); const w = '일월화수목금토'[new Date(d + 'T00:00:00').getDay()]; return r || i === 0 ? sideSec((i === 0 ? '오늘 · ' : '') + Number(d.slice(5, 7)) + '/' + Number(d.slice(8)) + ' (' + w + ')', r, '일정 없음') : ''; }).join('') +
       (late.length ? sideSec('⏰ 기한 지난 업무 (' + late.length + ')', late.slice(0, 10).map(sideTask).join('')) : '');
@@ -3368,9 +3414,9 @@ function sideHTML(k) {
 
 // ---------- PC 홈 (오늘 현황) ----------
 function viewHome() {
-  const today = todayStr(); const mine = list('tasks').filter(t => t.assignee === S.uid && t.status !== '완료');
+  const today = todayStr(); const mine = list('tasks').filter(t => isMyTask(t) && t.status !== '완료');
   const evs = list('events').filter(e => e.date === today).map(e => ({time: e.time || '', t: e.title, sub: e.place || ''}))
-    .concat(list('tasks').filter(t => t.status !== '완료' && (t.due || '').startsWith(today) && (t.assignee === S.uid || can('task_view_all'))).map(t => ({time: (t.due || '').slice(11, 16), t: t.title, sub: '업무 · ' + uname(t.assignee), id: t.id})))
+    .concat(list('tasks').filter(t => t.status !== '완료' && (t.due || '').startsWith(today) && (isMyTask(t) || can('task_view_all'))).map(t => ({time: (t.due || '').slice(11, 16), t: t.title, sub: '업무 · ' + whoNames(t), id: t.id})))
     .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
   const d = new Date(); const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
   const monStr = mon.getFullYear() + '-' + pad(mon.getMonth() + 1) + '-' + pad(mon.getDate());
@@ -3386,7 +3432,8 @@ function viewHome() {
 
 // ---------- 사용설명서 · 버전 내역 (웹) ----------
 const WEB_CHANGES = [
-  ['웹 0.7.2', '2026-11-06', ['업무 화면 맨 위에 ‘📝 나인패스 결재 대기’ 카드 — 결재할 문서 제목·기안자·종류가 보이고, 누르면 그 문서를 나인패스에서 바로 열어요']],
+  ['웹 0.7.3', '2026-12-18', ['업무 화면 맨 위에 ‘📝 나인패스 결재 대기’ 카드 — 결재할 문서 제목·기안자·종류가 보이고, 누르면 그 문서를 나인패스에서 바로 열어요']],
+  ['웹 0.7.2', '2026-11-10', ['업무 담당 여러 명: 업무 요청 창에서 담당 직원을 여러 명 눌러 고르면 모두의 내 업무에 보이고, 누구나 진행·완료를 바꿀 수 있어요(처음 고른 사람이 대표 담당)', '업무 나눠서 요청: [＋ 업무 나눠서 담당 더 정하기]로 한 번에 여러 업무를 올려요 — 예: 카드 접수는 A, 물품 구매 요청은 B. 거래처·기한·메모는 같이 들어가고, 업무를 열면 ‘같이 요청한 업무’와 그 상태가 보여요']],
   ['웹 0.7.1', '2026-11-06', ['업무 종류 정리: ‘서류 접수’를 고르면 2단계로 카드사신규·큐밴등록을 골라요(예전 업무의 카드사서류·큐밴등록은 그대로 보여요)', '업무 수정: 업무를 눌러 [✏ 수정] — 제목·종류·거래처·전화·주소·요청사항·기한·메모·담당을 고치면 처리 이력에 남아요(요청한 사람·담당자·최고관리자)', '가맹점 등록·수정: 계약시작일을 고르면 종료일이 36개월 뒤로 자동으로 정해져요. 24·48개월 버튼, 종료일 직접 수정도 돼요', 'PC 상단 메뉴 버튼을 마우스로 끌어서 순서를 바꿀 수 있어요(계정마다 저장)', 'PC 프로그램 0.1.1: 나인패스가 나인패밀리 창 안 한 칸에 열려요 — 상단 메뉴줄은 그대로, 다른 메뉴를 누르면 바로 돌아와요']],
   ['웹 0.7.0', '2026-11-04', ['가맹점 수정 암호·삭제 비밀번호를 잊었을 때: 최고관리자는 ‘현재 암호를 잊었어요’를 체크하고 현재 암호 없이 새로 정할 수 있어요(감사 기록에 남아요)']],
   ['웹 0.6.9', '2026-11-04', ['PC 프로그램(0.1.0 이상)에서 나인패스가 다른 메뉴처럼 열려요 — 상단바 ‘나인패스’를 누르면 아래 화면이 나인패스로 바뀌고, 다른 메뉴를 누르면 돌아와요(보던 화면은 그대로). 뒤로·새로고침·처음 화면·새 창으로 버튼', '채팅 결재 알림의 [나인패스 열기]와 결재 양식함의 [나인패스로 보내기]도 PC 프로그램에서는 그 화면에서 열려요']],
@@ -3466,7 +3513,7 @@ const WEB_MANUAL = [
   ['처음 시작하기 · 로그인', '1. 관리자가 등록해 둔 내 휴대폰 번호를 넣고 ‘인증번호 받기’를 눌러요.\n2. 문자로 온 인증번호 6자리를 넣으면 로그인돼요. 한 번 로그인하면 계속 유지돼요.\n※ ‘등록되지 않은 번호입니다’가 나오면 관리자에게 번호 등록을 요청하세요.\n※ 아이폰: Safari 로 열고 공유 버튼 → ‘홈 화면에 추가’ 하면 앱처럼 써요.\n※ 로그아웃: 전체(☰) → 계정 → 로그아웃.'],
   ['PC 프로그램 (윈도우)', '■ 윈도우 제목줄 없이 전체 모드로 실행돼요. 오른쪽 위 ⋮: 새로고침·다시시작·종료, 창 최소화(화면 구석에 바로가기 아이콘 — 끌어서 옮기고 더블클릭하면 다시 열려요, 안 읽은 개수는 빨간 숫자)·창 줄이기(작은 창 — 위쪽 검은 줄 어디든 잡고 끌어 옮기고(다른 모니터로도, 전체 모드에서 끌면 작은 창이 되어 따라와요), 가장자리를 끌어 크기 조절)·크게보기(지금 있는 모니터에서 다시 전체 모드). ■ X 를 눌러도 꺼지지 않고 오른쪽 아래 트레이(시계 옆)에서 계속 실행돼 알림을 받아요. 트레이 아이콘을 누르면 다시 열리고, 완전히 끄려면 트레이 아이콘 오른쪽 클릭 → 종료 또는 ⋮ → 종료. (PC 설치 파일 0.0.9 이상 — 새 버전이 나오면 위쪽 ‘지금 업데이트’를 누르면 받아서 설치 창이 자동으로 열려요)\n전체(☰) → 계정 → ‘PC 프로그램 설치 파일 받기’로 설치 파일을 받아 실행하면 바탕화면·시작 메뉴에 ‘나인패밀리’가 생겨요.\n처음 실행할 때 ‘Windows의 PC 보호’ 창이 뜨면 ‘추가 정보’ → ‘실행’을 눌러 주세요.\n프로그램은 이 웹앱을 창으로 띄우는 방식이라, 업데이트가 나오면 다시 설치하지 않아도 다음에 켤 때(켜 둔 상태면 F5) 바로 바뀌어요.\n크롬·엣지에서 주소창 오른쪽 설치 버튼으로 설치해도 같아요.\n■ 왼쪽 칸: PC에서는 채팅처럼 화면 왼쪽에 바로가기 목록이 나와요. 업무는 기한 지난·내 업무, 프로젝트는 진행률, 일정은 오늘부터 일주일, 가맹점·응대 기록은 진행 중인 가맹점 업무와 최근 연 가맹점, ☰에서 연 화면은 같은 묶음 메뉴. 눌러서 바로 열어요.'],
   ['화면 구성', '휴대폰(아이폰): 안드로이드 앱과 같은 화면이에요. 아래 탭 업무·프로젝트·채팅·일정·전체, 나머지 기능은 전체 탭에 계정 → 회사 → 일 → 관리자 순서로 있어요.\nPC: 위쪽 가로줄이 주 메뉴(업무·프로젝트·채팅·일정·가맹점·응대 기록)예요. 왼쪽 위 ☰ 를 누르면 전체 메뉴가 펼쳐지고, ‘나인패밀리’를 누르면 홈(오늘 현황)으로 가요.\n전체 메뉴 위 기능 검색에 단어나 초성(예: ㅈㄱ)을 치면 기능을 바로 찾아요.\n안드로이드 앱·아이폰·PC 는 같은 서버를 써서, 어디서 고쳐도 다른 기기에 바로 보여요.'],
-  ['업무', '■ 보기: 업무 탭 위에 남은 업무 수, ‘상태별로 보기’(미완료·미확인·진행중·보류·완료)로 걸러 봐요. ‘전체 업무 보기’ 권한이 있으면 ‘내 업무 / 전체 업무’를 바꿔 봐요.\n■ 요청: 오른쪽 아래 + → 제목·종류·거래처·전화·주소·기한·메모·담당 직원. ‘가맹점 조회’로 고르면 거래처·전화·주소가 자동으로 채워져요. 기한을 넣으면 일정 달력에도 표시돼요. ‘다른 직원에게 업무 배정’ 권한이 없으면 나에게만 요청할 수 있어요.\n■ 서류 업무: 종류가 ‘서류 접수’·‘카드사 서류’이면 ‘서류접수’ 채팅방에 자동으로 알림이 올라가요.\n■ 처리: 업무를 눌러 진행 시작 → 보류·연기(다시 할 날짜) → 완료(처리 결과 한 줄). 상태는 담당자 본인과 최고관리자만 바꿔요. 모든 처리는 이력으로 남아요.\n■ 삭제: 업무를 만든 사람과 최고관리자만 해요.\n■ 계약 만료가 3개월 안으로 남은 계약이 있으면 업무 화면 위에 빨간 알림 카드가 떠요.\n■ 가맹점 업무와 응대 기록: 업무를 올릴 때 가맹점을 골라 ‘가맹점 요청사항’을 적어 두면, 완료 때 적는 ‘처리결과’와 함께 그 가맹점 응대 기록에 자동으로 남아요(📋 업무에서 표시). 가맹점 화면에는 아직 안 끝난 업무도 보여요.\n■ 용지신청·새 가맹점: 요청사항 위 ‘＋ 용지신청’을 누르면 칸에 들어가요(다시 누르면 빠짐). 완료하면 응대 기록 종류가 ‘용지신청’. 가맹점 조회에서 못 찾으면 ‘새 가맹점 등록’ → 찾던 상호·사업자번호가 채워지고, 저장하면 업무 창으로 돌아와 자동 연결돼요(권한·암호 필요).'],
+  ['업무', '■ 보기: 업무 탭 위에 남은 업무 수, ‘상태별로 보기’(미완료·미확인·진행중·보류·완료)로 걸러 봐요. ‘전체 업무 보기’ 권한이 있으면 ‘내 업무 / 전체 업무’를 바꿔 봐요.\n■ 요청: 오른쪽 아래 + → 제목·종류·거래처·전화·주소·기한·메모·담당 직원. ‘가맹점 조회’로 고르면 거래처·전화·주소가 자동으로 채워져요. 기한을 넣으면 일정 달력에도 표시돼요. ‘다른 직원에게 업무 배정’ 권한이 없으면 나에게만 요청할 수 있어요.\n■ 담당 여러 명: 담당 직원 버튼을 여러 개 누르면 모두에게 같은 업무가 보이고(알림도 각자), 누구나 진행·완료를 바꿔요. 처음 고른 사람이 대표 담당이에요.\n■ 업무 나눠서 요청: [＋ 업무 나눠서 담당 더 정하기]를 누르면 줄이 생겨요 — 종류·업무 내용·담당을 줄마다 정해요(예: 카드 접수 → A, 물품 구매 요청 → B). 거래처·전화·주소·요청사항·기한·메모는 모든 업무에 같이 들어가고, 업무를 열면 ‘같이 요청한 업무’가 보여요.\n■ 서류 업무: 종류가 ‘서류 접수’·‘카드사 서류’이면 ‘서류접수’ 채팅방에 자동으로 알림이 올라가요.\n■ 처리: 업무를 눌러 진행 시작 → 보류·연기(다시 할 날짜) → 완료(처리 결과 한 줄). 상태는 담당자 본인과 최고관리자만 바꿔요. 모든 처리는 이력으로 남아요.\n■ 삭제: 업무를 만든 사람과 최고관리자만 해요.\n■ 계약 만료가 3개월 안으로 남은 계약이 있으면 업무 화면 위에 빨간 알림 카드가 떠요.\n■ 가맹점 업무와 응대 기록: 업무를 올릴 때 가맹점을 골라 ‘가맹점 요청사항’을 적어 두면, 완료 때 적는 ‘처리결과’와 함께 그 가맹점 응대 기록에 자동으로 남아요(📋 업무에서 표시). 가맹점 화면에는 아직 안 끝난 업무도 보여요.\n■ 용지신청·새 가맹점: 요청사항 위 ‘＋ 용지신청’을 누르면 칸에 들어가요(다시 누르면 빠짐). 완료하면 응대 기록 종류가 ‘용지신청’. 가맹점 조회에서 못 찾으면 ‘새 가맹점 등록’ → 찾던 상호·사업자번호가 채워지고, 저장하면 업무 창으로 돌아와 자동 연결돼요(권한·암호 필요).'],
   ['프로젝트', '+ 로 이름·마감일·메모·체크리스트(한 줄에 하나)·담당자를 넣어 만들어요.\n프로젝트를 눌러 항목을 체크하면 진행률이 자동으로 올라가고, ‘항목 추가’로 늘려요. 100%가 되면 ‘완료 되돌리기’로 진행중으로 돌릴 수 있어요.\n목록 위 전체·진행중·완료로 걸러 봐요.'],
   ['채팅', '■ 쓰던 메시지는 방마다 이 기기에 임시 저장돼서, 다른 화면에 갔다 와도 이어서 쓸 수 있어요(보내면 지워져요).\n■ PC 오른쪽 채팅창: 위쪽 ‘💬 채팅창’ 버튼을 누르면 화면 오른쪽에 대화방 목록이 열려요. 방에 들어가면 왼쪽 세로줄에 대화방들, 오른쪽에 대화가 보이고, 세로줄을 누르면 그 방으로 바뀌어요(☰ 목록으로 돌아가기). 가맹점 조회 같은 다른 화면을 보면서 대화하고, 다시 누르면 닫혀요. (PC에는 위쪽 ‘채팅’ 메뉴가 없어요)\n■ 대화방을 열면 안 읽은 첫 글부터 보여요(‘여기까지 읽었어요’ 줄).\n■ 알림 받기: 전체 → 채팅 → ‘채팅 알림 및 소리 설정’에서 켜고 꺼요(업무 알림은 전체 → 업무 → ‘업무 알림 및 소리 설정’). 채팅 알림은 방마다 1개만 떠요.\n■ 안 읽은 채팅 알림띠: 다른 화면을 보고 있어도 위쪽에 ‘💬 안 읽은 채팅’ 띠가 읽을 때까지 떠 있어요. 누르면 그 채팅방으로 바로 가요(알림 끈 방은 빼요).\n■ 직원을 눌러 1:1 대화(첫 메시지를 보내야 목록에 생겨요), ‘새 그룹 채팅방’으로 초대한 사람끼리 대화해요.\n■ 말풍선을 한 번 누르면 반응(👍 ❤️ 😂 …)·답장·복사·삭제(내 것), 두 번 빠르게 누르면 ❤️ 가 붙어요. 답장 띠의 ✕ 로 취소해요.\n■ 입력줄 + 로 사진·파일(3MB까지), ☺ 로 이모지와 나인이 프렌즈 스티커 80종을 보내요. 사진을 누르면 크게 보고 저장해요.\n■ 스크린샷: 대화방에서 Ctrl+V 로 붙여 넣으면 미리 보고 보내요(파일을 끌어다 놓아도 돼요).\n■ 줄바꿈: PC는 Shift+Enter, 휴대폰은 키보드 엔터(보내기는 버튼). 여러 줄이면 입력칸이 늘어나요.\n■ 글 속 웹 주소는 눌러서 열려요.\n■ 읽음 표시는 PC와 아이폰 웹앱끼리 맞춰져요(안드로이드 앱과는 아직 따로).\n※ 1:1 대화는 두 사람만 볼 수 있어요. 개인정보는 1:1 이나 그룹방에서 나누세요.\n■ 새 채팅·직원 찾기: ‘+ 새 채팅’ → 그룹 채팅방 또는 1:1 대화(직원 검색해서 고르기). 직원이 많으면 ‘직원 찾기’ 칸에 이름·초성·번호를 치거나 직원 줄 양옆 ‹ › 로 넘겨 찾아요.\n■ 읽음 표시: 말풍선 시각 옆 노란 숫자 = 아직 안 읽은 사람 수. 모두 읽으면 숫자가 사라져요.'],
   ['일정 (달력)', '■ 일요일·공휴일은 빨간색(공휴일 이름 표시, 2026~2028년), 토요일은 파란색이에요. ‹ › 로 달을 넘기고 ‘오늘’로 돌아와요.\n■ 날짜를 누르면 그날 일정과 기한이 있는 업무가 보이고, 아래 ‘다가오는 일정’에 앞으로의 일정이 날짜 순으로 나와요.\n■ 일정을 누르면 내용이 보이고, 가맹점이 연결된 일정은 ‘가맹점 정보 보기’로 바로 가요.\n■ 일정 추가·삭제는 최고관리자만 해요(+ 버튼). 가맹점을 고르면 장소에 주소가 들어가요. 일반 직원은 업무에 기한을 넣으면 달력에 표시돼요.'],
@@ -3574,6 +3621,8 @@ function demoSeed() {
   T({id: 11, title: 'A마트 포스 설치', type: '신규 설치', client: 'A마트', phone: '062-123-4567', assignee: 1, status: '지시됨', due: '2026-10-27 14:00'});
   T({id: 12, title: '삼영푸드 단말기 AS', type: 'AS', client: '삼영푸드', assignee: 1, status: '진행중', due: '2026-10-25'});
   T({id: 13, title: '카드사 서류 접수', type: '카드사 서류', assignee: 2, status: '완료', doneAt: todayStr() + ' 09:00', doneMsg: '접수 완료'});
+  T({id: 14, title: 'B카페 오픈 · 카드 접수', type: '서류 접수 · 카드사신규', client: 'B카페', assignee: 2, with: [1], grp: 1, status: '지시됨', due: '2026-11-12'});
+  T({id: 15, title: 'B카페 오픈 · 물품 구매 요청', type: '기타', client: 'B카페', assignee: 1, grp: 1, status: '진행중', due: '2026-11-12'});
   S.data.projects.set(21, {id: 21, title: '10월 신규 가맹점 20곳', owner: 1, due: '2026-10-31', created: '2026-10-01 09:00', items: [{t: '리스트 정리', done: true}, {t: '방문 10곳', done: true}, {t: '계약 5건', done: false}], pct: 66});
   S.data.merchants.set(31, {id: 31, name: '삼영푸드', phone: '062-111-2222', addr: '광주 서구 상무대로 100', grade: 5});
   S.data.merchants.set(32, {id: 32, name: '행복분식', phone: '062-333-4444', addr: '광주 북구 용봉로 22', grade: 5});

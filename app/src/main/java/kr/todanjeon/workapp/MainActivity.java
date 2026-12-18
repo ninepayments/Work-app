@@ -1204,7 +1204,7 @@ public class MainActivity extends Activity {
     private int newCount() {
         int n = 0;
         for (JSONObject t : store.list(store.tasks())) {
-            if (t.optInt("assignee") == myId() && "지시됨".equals(t.optString("status"))) n++;
+            if (Store.taskHas(t, myId()) && "지시됨".equals(t.optString("status"))) n++;
         }
         return n + preqWaiting(); // 물품요청이 발송되면 요청한 사람에게 '입고 확인' 알림
     }
@@ -1417,7 +1417,7 @@ public class MainActivity extends Activity {
         }
         if (migrated) store.save();
         for (JSONObject t : store.list(store.tasks())) {
-            if (t.optInt("assignee") != myId()) continue;
+            if (!Store.taskHas(t, myId())) continue;
             String st = t.optString("status");
             if ("완료".equals(st)) {
                 if (t.optString("doneAt").startsWith(today)) done++;
@@ -1502,7 +1502,7 @@ public class MainActivity extends Activity {
         final String[] FST = {"", "지시됨", "진행중", "보류", "완료"};
         List<JSONObject> scope = new ArrayList<>();
         for (JSONObject t : store.list(store.tasks())) {
-            if (showAll && can(Perm.TASK_VIEW_ALL) || t.optInt("assignee") == myId()) scope.add(t);
+            if (showAll && can(Perm.TASK_VIEW_ALL) || Store.taskHas(t, myId())) scope.add(t);
         }
         int[] fc = new int[FILT.length];
         for (JSONObject t : scope) {
@@ -1572,7 +1572,7 @@ public class MainActivity extends Activity {
         mid.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 8), 0);
         mid.addView(Ui.text(this, t.optString("title"), 16, Ui.INK, true));
         String sub = t.optString("client");
-        mid.addView(Ui.text(this, (sub.isEmpty() ? "" : sub + " · ") + store.userName(t.optInt("assignee"))
+        mid.addView(Ui.text(this, (sub.isEmpty() ? "" : sub + " · ") + store.whoNames(t)
                 + (t.optString("due").isEmpty() ? "" : " · " + t.optString("due")), 13, Ui.GRAY, false), Ui.lp(this, 2));
         c.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         String st = t.optString("status");
@@ -1585,9 +1585,80 @@ public class MainActivity extends Activity {
         showCreateTask(null);
     }
 
+    /** 나눠서 정하는 추가 업무 한 줄: 종류 + 내용 + 담당(여러 명) */
+    private static class TaskLine {
+        Spinner type;
+        EditText title;
+        final List<Integer> who = new ArrayList<>();
+    }
+
+    /** 업무 종류를 한 줄로: 서류 접수는 2단계까지 펼침 (웹 TYPES_FLAT 과 같음) */
+    private static List<String> typesFlat() {
+        List<String> r = new ArrayList<>();
+        for (String x : TYPES) {
+            if ("서류 접수".equals(x)) for (int i = 1; i < DOC_SUBS.length; i++) r.add(x + " · " + DOC_SUBS[i]);
+            r.add(x);
+        }
+        return r;
+    }
+
+    /** 담당 직원 여러 명 고르기 — 누른 순서대로 sel 에 담긴다(처음 = 대표 담당). 웹 whoPickHTML 과 같음 */
+    private Ui.Flow whoPicker(List<JSONObject> staff, final List<Integer> sel) {
+        Ui.Flow fl = new Ui.Flow(this, 6);
+        for (JSONObject u : staff) {
+            final int uid = u.optInt("id");
+            final String nm = u.optString("name");
+            final TextView b = Ui.smallBtn(this, nm, Ui.TINT, Ui.DEEP);
+            final Runnable paint = () -> {
+                boolean on = sel.contains(uid);
+                b.setText(on ? "✔ " + nm : nm);
+                b.setBackground(Ui.round(on ? Ui.NAVY : Ui.FIELD, 14, this));
+                b.setTextColor(on ? Color.WHITE : Ui.GRAY);
+            };
+            paint.run();
+            b.setOnClickListener(v -> {
+                if (sel.contains(uid)) sel.remove(Integer.valueOf(uid));
+                else sel.add(uid);
+                paint.run();
+            });
+            fl.addView(b);
+        }
+        return fl;
+    }
+
+    private void addTaskLine(final LinearLayout moreBox, final List<TaskLine> extra, List<JSONObject> staff) {
+        final TaskLine x = new TaskLine();
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.round(Ui.FIELD, 12, this));
+        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Ui.text(this, "추가 업무", 14, Ui.NAVY, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView del = Ui.smallBtn(this, "✕ 빼기", Ui.TINT, Ui.DEEP);
+        head.addView(del);
+        box.addView(head);
+        x.type = new Spinner(this);
+        List<String> tf = typesFlat();
+        x.type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, tf));
+        x.type.setSelection(tf.indexOf("기타"));
+        box.addView(Ui.text(this, "종류", 12, Ui.GRAY, true), Ui.lp(this, 6));
+        box.addView(x.type);
+        x.title = Ui.field(this, "업무 내용 (예: 물품 구매 요청 — 비우면 '제목 · 종류')", false);
+        box.addView(x.title);
+        box.addView(Ui.text(this, "담당 직원", 12, Ui.GRAY, true), Ui.lp(this, 6));
+        box.addView(whoPicker(staff, x.who), Ui.lp(this, 4));
+        del.setOnClickListener(v -> {
+            moreBox.removeView(box);
+            extra.remove(x);
+        });
+        extra.add(x);
+        moreBox.addView(box, Ui.lp(this, 10));
+    }
+
     /** 업무 내용 수정: 요청한 사람·담당자·최고관리자 (웹과 같음) */
     private boolean canEditTask(JSONObject t) {
-        return t.optInt("creator") == myId() || t.optInt("assignee") == myId() || can(Perm.STAFF_MANAGE);
+        return t.optInt("creator") == myId() || Store.taskHas(t, myId()) || can(Perm.STAFF_MANAGE);
     }
 
     /** et == null 이면 새 업무 요청, 아니면 그 업무 수정(바뀐 칸만 처리 이력에 남김) */
@@ -1635,12 +1706,14 @@ public class MainActivity extends Activity {
         final List<JSONObject> staff = new ArrayList<>();
         for (JSONObject u : store.list(store.users())) {
             if (!u.optBoolean("active", true)) continue;
-            if (can(Perm.TASK_ASSIGN) || u.optInt("id") == myId() || (et != null && u.optInt("id") == et.optInt("assignee"))) staff.add(u);
+            if (can(Perm.TASK_ASSIGN) || u.optInt("id") == myId() || (et != null && Store.taskHas(et, u.optInt("id")))) staff.add(u);
         }
-        List<String> names = new ArrayList<>();
-        for (JSONObject u : staff) names.add(u.optString("name"));
-        final Spinner who = new Spinner(this);
-        who.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        final List<Integer> sel = new ArrayList<>(); // 누른 순서 = 처음이 대표 담당
+        if (et != null) sel.addAll(Store.taskWho(et)); else sel.add(myId());
+        final Ui.Flow who = whoPicker(staff, sel);
+        final List<TaskLine> extra = new ArrayList<>();
+        final LinearLayout moreBox = new LinearLayout(this);
+        moreBox.setOrientation(LinearLayout.VERTICAL);
         if (et != null) { // 수정: 지금 값으로 채운다
             title.setText(et.optString("title"));
             client.setText(et.optString("client"));
@@ -1651,7 +1724,6 @@ public class MainActivity extends Activity {
             dueT.setText(dd0.length > 1 ? dd0[1] : "");
             memo.setText(et.optString("memo"));
             req.setText(et.optString("req"));
-            for (int i = 0; i < staff.size(); i++) if (staff.get(i).optInt("id") == et.optInt("assignee")) who.setSelection(i);
             JSONObject m0 = store.byId("merchants", et.optInt("merchant"));
             if (m0 != null) picked[0] = m0;
         }
@@ -1683,8 +1755,14 @@ public class MainActivity extends Activity {
         f.addView(dueT);
         f.addView(Ui.text(this, "날짜를 고르면 일정 달력에도 자동으로 표시돼요.", 12, Ui.GRAY, false), Ui.lp(this, 4));
         f.addView(memo);
-        f.addView(Ui.text(this, "담당 직원", 13, Ui.GRAY, false), Ui.lp(this, 8));
-        f.addView(who);
+        f.addView(Ui.text(this, "담당 직원 (여러 명 고르면 모두에게 보여요 — 처음 고른 사람이 대표)", 13, Ui.GRAY, false), Ui.lp(this, 8));
+        f.addView(who, Ui.lp(this, 4));
+        if (et == null) {
+            f.addView(moreBox);
+            Button addLn = Ui.button(this, "＋ 업무 나눠서 담당 더 정하기\n(예: 카드 접수는 A, 물품 구매 요청은 B)", Ui.TINT, Ui.DEEP);
+            addLn.setOnClickListener(v -> addTaskLine(moreBox, extra, staff));
+            f.addView(addLn, Ui.lp(this, 10));
+        }
         ScrollView sv = new ScrollView(this);
         sv.addView(f);
         new Dlg(this).setTitle(et == null ? "업무 요청" : "업무 수정").setView(sv)
@@ -1695,7 +1773,15 @@ public class MainActivity extends Activity {
                         Ui.warn(this, "업무 제목을 입력해 주세요.");
                         return;
                     }
-                    int assignee = staff.get(who.getSelectedItemPosition()).optInt("id");
+                    if (sel.isEmpty()) {
+                        Ui.warn(this, "담당 직원을 한 명 이상 골라 주세요.");
+                        return;
+                    }
+                    for (TaskLine x : extra) if (x.who.isEmpty()) {
+                        Ui.warn(this, "추가 업무의 담당 직원을 골라 주세요.");
+                        return;
+                    }
+                    final List<Integer> ws = new ArrayList<>(sel);
                     String dd = due.getText().toString().trim();
                     final String dueStr = dd.isEmpty() ? "" : dd + (dueT.getText().toString().trim().isEmpty() ? "" : " " + dueT.getText().toString().trim());
                     String tp1 = typeList.get(type.getSelectedItemPosition());
@@ -1703,7 +1789,7 @@ public class MainActivity extends Activity {
                     if (et != null) {
                         String[] o2 = typeSplit(et.optString("type")), n2 = typeSplit(tp); // 종류를 안 바꿨으면 저장된 값(예전 '카드사서류' 등) 그대로
                         saveTaskEdit(et, ti, o2[0].equals(n2[0]) && o2[1].equals(n2[1]) ? et.optString("type") : tp, client.getText().toString().trim(), phone.getText().toString().trim(), addr.getText().toString().trim(),
-                                dueStr, memo.getText().toString().trim(), req.getText().toString().replaceAll("[\\s,]+$", "").trim(), assignee, picked[0]);
+                                dueStr, memo.getText().toString().trim(), req.getText().toString().replaceAll("[\\s,]+$", "").trim(), ws, picked[0]);
                         if (dd.matches("\\d{4}-\\d{2}-\\d{2}")) {
                             calSel = dd;
                             calY = Integer.parseInt(dd.substring(0, 4));
@@ -1712,38 +1798,61 @@ public class MainActivity extends Activity {
                         render();
                         return;
                     }
-                    JSONObject nt = store.addTask(ti, tp, client.getText().toString().trim(),
-                            phone.getText().toString().trim(), addr.getText().toString().trim(),
-                            dueStr, memo.getText().toString().trim(), assignee, myId());
-                    if (nt != null) {
+                    // 줄마다 업무 하나씩 — 같이 요청한 업무는 grp 로 묶는다 (웹과 같음)
+                    final String cl = client.getText().toString().trim();
+                    final List<String[]> lines = new ArrayList<>();
+                    final List<List<Integer>> lineWho = new ArrayList<>();
+                    lines.add(new String[]{ti, tp});
+                    lineWho.add(ws);
+                    for (TaskLine x : extra) {
+                        String xt = x.title.getText().toString().trim(), xty = typesFlat().get(x.type.getSelectedItemPosition());
+                        lines.add(new String[]{xt.isEmpty() ? ti + " · " + xty : xt, xty});
+                        lineWho.add(new ArrayList<>(x.who));
+                    }
+                    final long grp = lines.size() > 1 ? System.currentTimeMillis() : 0;
+                    final List<Integer> all = new ArrayList<>();
+                    for (int li = 0; li < lines.size(); li++) {
+                        List<Integer> lw = lineWho.get(li);
+                        JSONObject nt = store.addTask(lines.get(li)[0], lines.get(li)[1], cl,
+                                phone.getText().toString().trim(), addr.getText().toString().trim(),
+                                dueStr, memo.getText().toString().trim(), lw.get(0), myId());
+                        if (nt == null) continue;
                         try {
                             nt.put("req", req.getText().toString().replaceAll("[\\s,]+$", "").trim()); // 끝에 남은 쉼표는 빼고
-                            boolean same = picked[0] != null && picked[0].optString("name").trim().equals(client.getText().toString().trim());
+                            boolean same = picked[0] != null && picked[0].optString("name").trim().equals(cl);
                             nt.put("merchant", same ? picked[0].optInt("id") : 0);
+                            if (lw.size() > 1) {
+                                nt.put("with", new JSONArray(lw.subList(1, lw.size())));
+                                JSONArray hh = nt.optJSONArray("history");
+                                if (hh != null && hh.length() > 0) hh.optJSONObject(hh.length() - 1).put("text", "업무 요청 → " + store.namesOf(lw));
+                            }
+                            if (grp != 0) nt.put("grp", grp);
                         } catch (Exception ignored) {
                         }
-                        store.save();
+                        for (int u : lw) if (!all.contains(u)) all.add(u);
+                        if (lines.get(li)[1].contains("서류")) {
+                            postToRoom("서류접수", "📄 서류 업무 · " + lines.get(li)[0] + (cl.isEmpty() ? "" : " · " + cl)
+                                    + "\n담당 " + store.namesOf(lw) + " · 요청 " + store.userName(myId()) + (dueStr.isEmpty() ? "" : " · 기한 " + dueStr));
+                        }
                     }
+                    store.save();
                     if (dd.matches("\\d{4}-\\d{2}-\\d{2}")) {
                         calSel = dd;
                         calY = Integer.parseInt(dd.substring(0, 4));
                         calM = Integer.parseInt(dd.substring(5, 7));
                     }
-                    if (tp.contains("서류")) {
-                        postToRoom("서류접수", "📄 서류 업무 · " + ti + (client.getText().toString().trim().isEmpty() ? "" : " · " + client.getText().toString().trim())
-                                + "\n담당 " + store.userName(assignee) + " · 요청 " + store.userName(myId()) + (dueStr.isEmpty() ? "" : " · 기한 " + dueStr));
-                    }
-                    Ui.toast(this, store.userName(assignee) + "님에게 업무를 요청했습니다.");
+                    Ui.toast(this, (lines.size() > 1 ? "업무 " + lines.size() + "건을 " : "") + store.namesOf(all) + "님에게 업무를 요청했습니다.");
                     render();
                 }).show();
     }
 
-    private void saveTaskEdit(JSONObject t, String ti, String tp, String client, String phone, String addr, String due, String memo, String req, int assignee, JSONObject picked) {
+    private void saveTaskEdit(JSONObject t, String ti, String tp, String client, String phone, String addr, String due, String memo, String req, List<Integer> ws, JSONObject picked) {
         try {
             String[][] f = {{"title", ti, "제목"}, {"type", tp, "종류"}, {"client", client, "거래처"}, {"phone", phone, "전화"}, {"addr", addr, "주소"}, {"memo", memo, "메모"}, {"req", req, "요청사항"}};
             List<String> ch = new ArrayList<>();
             for (String[] x : f) if (!t.optString(x[0]).equals(x[1])) ch.add(x[2]);
-            boolean whoCh = t.optInt("assignee") != assignee, dueCh = !t.optString("due").equals(due);
+            final int assignee = ws.get(0);
+            boolean whoCh = !Store.taskWho(t).equals(ws), dueCh = !t.optString("due").equals(due);
             int mer = picked != null && picked.optString("name").trim().equals(client) ? picked.optInt("id") : 0;
             if (mer == 0 && t.optInt("merchant") != 0) {
                 JSONObject m0 = store.byId("merchants", t.optInt("merchant"));
@@ -1757,14 +1866,21 @@ public class MainActivity extends Activity {
             }
             if (!t.has("history")) t.put("history", new JSONArray());
             if (whoCh) {
-                store.log(t, myId(), "담당 변경 " + store.userName(t.optInt("assignee")) + " → " + store.userName(assignee));
-                if ("지시됨".equals(t.optString("status"))) t.put("seenAt", "");
+                store.log(t, myId(), "담당 변경 " + store.whoNames(t) + " → " + store.namesOf(ws));
+                if ("지시됨".equals(t.optString("status"))) {
+                    if (t.optInt("assignee") != assignee) t.put("seenAt", "");
+                    JSONArray sb0 = t.optJSONArray("seenBy"), sb1 = new JSONArray();
+                    for (int i = 0; sb0 != null && i < sb0.length(); i++) if (ws.indexOf(sb0.optInt(i)) > 0) sb1.put(sb0.optInt(i));
+                    t.put("seenBy", sb1);
+                }
             }
             if (dueCh) store.log(t, myId(), "일정 변경 " + (t.optString("due").isEmpty() ? "없음" : t.optString("due")) + " → " + (due.isEmpty() ? "없음" : due));
             if (!ch.isEmpty()) store.log(t, myId(), "내용 수정: " + android.text.TextUtils.join(", ", ch));
             for (String[] x : f) t.put(x[0], x[1]);
             t.put("due", due);
             t.put("assignee", assignee);
+            if (ws.size() > 1) t.put("with", new JSONArray(ws.subList(1, ws.size())));
+            else t.remove("with");
             t.put("merchant", mer);
             t.put("editedBy", myId());
             t.put("editedAt", store.now());
@@ -1789,7 +1905,8 @@ public class MainActivity extends Activity {
         addLine(l, "전화", t.optString("phone"));
         addLine(l, "주소", t.optString("addr"));
         addLine(l, "기한", t.optString("due"));
-        addLine(l, "담당", store.userName(t.optInt("assignee")));
+        int wn = Store.taskWho(t).size();
+        addLine(l, wn > 1 ? "담당 (" + wn + "명)" : "담당", store.whoNames(t));
         addLine(l, "요청한 사람", store.userName(t.optInt("creator")));
         if (!t.optString("seenAt").isEmpty()) addLine(l, "열어본 시각", t.optString("seenAt"));
         addLine(l, "가맹점 요청사항", t.optString("req"));
@@ -1797,6 +1914,7 @@ public class MainActivity extends Activity {
         if (t.has("doneMsg")) addLine(l, t.optString("req").isEmpty() && t.optInt("merchant") == 0 ? "완료 메시지" : "처리결과", t.optString("doneMsg"));
         JSONObject linked = store.byId("mlogs", t.optInt("mlog"));
         if (linked != null && !linked.optBoolean("deleted")) l.addView(Ui.text(this, "✔ 가맹점 응대 기록에도 남았어요.", 12, Ui.GREEN, false), Ui.lp(this, 4));
+        final int grpAt = l.getChildCount(); // '같이 요청한 업무'는 아래에서 이 자리에 넣는다
         l.addView(Ui.text(this, "처리 이력", 14, Ui.NAVY, true), Ui.lp(this, 12));
         JSONArray h = t.optJSONArray("history");
         for (int i = 0; h != null && i < h.length(); i++) {
@@ -1805,6 +1923,21 @@ public class MainActivity extends Activity {
         }
         final AlertDialog.Builder b = new Dlg(this).setTitle(t.optString("title"));
         final AlertDialog[] dlg = new AlertDialog[1];
+        if (t.optLong("grp") != 0) { // 한 번에 나눠서 요청한 다른 업무 (웹과 같음)
+            int at = grpAt;
+            for (final JSONObject o : store.list(store.tasks())) {
+                if (o.optLong("grp") != t.optLong("grp") || o.optInt("id") == id) continue;
+                if (at == grpAt) l.addView(Ui.text(this, "같이 요청한 업무", 14, Ui.NAVY, true), at++, Ui.lp(this, 12));
+                TextView ov = Ui.text(this, "[" + o.optString("type") + "] " + o.optString("title") + "\n" + store.whoNames(o) + " · " + stLabel(o.optString("status")), 13, Ui.DEEP, false);
+                ov.setBackground(Ui.round(Ui.TINT, 10, this));
+                ov.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+                ov.setOnClickListener(v -> {
+                    if (dlg[0] != null) dlg[0].dismiss();
+                    showTask(o.optInt("id"));
+                });
+                l.addView(ov, at++, Ui.lp(this, 6));
+            }
+        }
         final String phone = t.optString("phone");
         final String addr = t.optString("addr");
         LinearLayout acts = new LinearLayout(this);
@@ -1824,7 +1957,7 @@ public class MainActivity extends Activity {
             acts.addView(map, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         if (acts.getChildCount() > 0) l.addView(acts, Ui.lp(this, 10));
-        boolean mineOrAdmin = t.optInt("assignee") == myId() || can(Perm.STAFF_MANAGE);
+        boolean mineOrAdmin = Store.taskHas(t, myId()) || can(Perm.STAFF_MANAGE);
         if (mineOrAdmin && !"완료".equals(t.optString("status"))) {
             LinearLayout row = new LinearLayout(this);
             for (final String s : STATUS_ACTIONS) {
@@ -1889,10 +2022,15 @@ public class MainActivity extends Activity {
                     }).show());
         }
         dlg[0] = b.show();
-        // 담당자가 처음 열어보면 '열어본 시각'만 남긴다 (상태는 '진행중'을 눌러야 바뀜)
-        if ("지시됨".equals(t.optString("status")) && t.optInt("assignee") == myId() && t.optString("seenAt").isEmpty()) {
+        // 담당자(함께 담당 포함)가 처음 열어보면 '열어본 시각'만 남긴다 (상태는 '진행중'을 눌러야 바뀜)
+        final int me0 = myId();
+        boolean main0 = t.optInt("assignee") == me0;
+        JSONArray sb = t.optJSONArray("seenBy");
+        boolean seen0 = main0 ? !t.optString("seenAt").isEmpty() : sb != null && sb.toString().matches(".*[\\[,]" + me0 + "[,\\]].*");
+        if ("지시됨".equals(t.optString("status")) && Store.taskHas(t, me0) && !seen0) {
             try {
-                t.put("seenAt", Store.now());
+                if (main0) t.put("seenAt", Store.now());
+                else t.put("seenBy", (sb == null ? new JSONArray() : sb).put(me0));
             } catch (Exception ignored) {
             }
             store.log(t, myId(), "담당자가 열어봄");
@@ -2229,8 +2367,8 @@ public class MainActivity extends Activity {
         List<JSONObject> list = new ArrayList<>();
         for (JSONObject t : store.list(store.tasks())) {
             if (!"완료".equals(t.optString("status"))) continue;
-            if (!can(Perm.HISTORY_ALL) && t.optInt("assignee") != myId()) continue;
-            String hay = (t.optString("title") + t.optString("client") + store.userName(t.optInt("assignee")) + t.optString("doneMsg")).toLowerCase();
+            if (!can(Perm.HISTORY_ALL) && !Store.taskHas(t, myId())) continue;
+            String hay = (t.optString("title") + t.optString("client") + store.whoNames(t) + t.optString("doneMsg")).toLowerCase();
             if (key.isEmpty() || hay.contains(key)) list.add(t);
         }
         Collections.sort(list, (a, b) -> b.optString("doneAt").compareTo(a.optString("doneAt")));
@@ -2238,7 +2376,7 @@ public class MainActivity extends Activity {
         for (final JSONObject t : list) {
             LinearLayout c = Ui.card(this);
             c.addView(Ui.text(this, "[" + t.optString("type") + "] " + t.optString("title"), 16, Ui.INK, true));
-            c.addView(Ui.text(this, t.optString("client") + "  ·  " + store.userName(t.optInt("assignee")) + "  ·  완료 " + t.optString("doneAt"), 12, Ui.GRAY, false), Ui.lp(this, 2));
+            c.addView(Ui.text(this, t.optString("client") + "  ·  " + store.whoNames(t) + "  ·  완료 " + t.optString("doneAt"), 12, Ui.GRAY, false), Ui.lp(this, 2));
             c.addView(Ui.text(this, t.optString("doneMsg"), 13, Ui.GREEN, false), Ui.lp(this, 4));
             c.setOnClickListener(v -> showTask(t.optInt("id")));
             box.addView(c, Ui.lp(this, 10));
@@ -3529,12 +3667,12 @@ public class MainActivity extends Activity {
         }
         for (JSONObject t : store.list(store.tasks())) {
             if (!t.optString("due").startsWith(sel)) continue;
-            if (!(can(Perm.TASK_VIEW_ALL) || t.optInt("assignee") == myId())) continue;
+            if (!(can(Perm.TASK_VIEW_ALL) || Store.taskHas(t, myId()))) continue;
             any = true;
             LinearLayout r = Ui.card(this);
             if (!dueTime(t).isEmpty()) r.addView(Ui.text(this, dueTime(t) + "  업무", 12, Ui.DEEP, true));
             r.addView(Ui.text(this, "[" + t.optString("type") + "] " + t.optString("title"), 15, Ui.INK, true));
-            r.addView(Ui.text(this, store.userName(t.optInt("assignee")) + " · " + stLabel(t.optString("status")), 12, Ui.GRAY, false), Ui.lp(this, 2));
+            r.addView(Ui.text(this, store.whoNames(t) + " · " + stLabel(t.optString("status")), 12, Ui.GRAY, false), Ui.lp(this, 2));
             final int id = t.optInt("id");
             r.setOnClickListener(v -> showTask(id));
             content.addView(r, Ui.lp(this, 8));
@@ -3585,7 +3723,7 @@ public class MainActivity extends Activity {
 
     private boolean hasWork(String key) {
         for (JSONObject t : store.list(store.tasks())) {
-            if (t.optString("due").startsWith(key) && (can(Perm.TASK_VIEW_ALL) || t.optInt("assignee") == myId())) return true;
+            if (t.optString("due").startsWith(key) && (can(Perm.TASK_VIEW_ALL) || Store.taskHas(t, myId()))) return true;
         }
         for (JSONObject e : store.list(store.events())) if (key.equals(e.optString("date"))) return true;
         return false;
@@ -4150,7 +4288,7 @@ public class MainActivity extends Activity {
             boolean mine = ot.optInt("merchant") == m.optInt("id") || (ot.optInt("merchant") == 0 && !ot.optString("client").trim().isEmpty() && ot.optString("client").trim().equals(m.optString("name").trim()));
             if (!mine) continue;
             if (openN++ == 0) l.addView(Ui.text(this, "📋 진행 중인 업무", 14, Ui.DEEP, true), Ui.lp(this, 14));
-            TextView tv = Ui.text(this, "[" + ot.optString("type") + "] " + ot.optString("title") + "\n" + store.userName(ot.optInt("assignee")) + " · " + stLabel(ot.optString("status"))
+            TextView tv = Ui.text(this, "[" + ot.optString("type") + "] " + ot.optString("title") + "\n" + store.whoNames(ot) + " · " + stLabel(ot.optString("status"))
                     + (ot.optString("due").isEmpty() ? "" : " · " + ot.optString("due")) + (ot.optString("req").isEmpty() ? "" : "\n요청: " + ot.optString("req")), 13, Ui.INK, false);
             tv.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
             tv.setBackground(Ui.round(Ui.CARD, 10, this));
@@ -5329,7 +5467,7 @@ public class MainActivity extends Activity {
         LinearLayout c = Ui.card(this);
         c.addView(Ui.text(this, "📦 " + P.optString("to") + " ← 본사", 15, Ui.INK, true));
         c.addView(Ui.text(this, preqItems(t), 13, Ui.INK, false), Ui.lp(this, 2));
-        c.addView(Ui.text(this, "요청 " + store.userName(t.optInt("creator")) + " · 담당 " + store.userName(t.optInt("assignee")) + (t.optString("due").isEmpty() ? "" : " · 희망 " + t.optString("due")), 12, Ui.GRAY, false), Ui.lp(this, 2));
+        c.addView(Ui.text(this, "요청 " + store.userName(t.optInt("creator")) + " · 담당 " + store.whoNames(t) + (t.optString("due").isEmpty() ? "" : " · 희망 " + t.optString("due")), 12, Ui.GRAY, false), Ui.lp(this, 2));
         String st = P.optString("stage");
         c.addView(Ui.text(this, preqStageText(st), 12, "반려".equals(st) ? Ui.RED : Ui.DEEP, true), Ui.lp(this, 4));
         c.setOnClickListener(v -> showPreq(t));
@@ -5543,7 +5681,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPreq(final JSONObject t) {
-        if ("지시됨".equals(t.optString("status")) && t.optInt("assignee") == myId() && t.optString("seenAt").isEmpty()) {
+        if ("지시됨".equals(t.optString("status")) && Store.taskHas(t, myId()) && t.optString("seenAt").isEmpty()) {
             try {
                 t.put("seenAt", Store.now());
             } catch (Exception ignored) {
@@ -5553,14 +5691,14 @@ public class MainActivity extends Activity {
         }
         final JSONObject P = t.optJSONObject("preq");
         final String st = P.optString("stage");
-        final boolean hq = t.optInt("assignee") == myId() || can(Perm.STAFF_MANAGE), rq = t.optInt("creator") == myId() || can(Perm.STAFF_MANAGE);
+        final boolean hq = Store.taskHas(t, myId()) || can(Perm.STAFF_MANAGE), rq = t.optInt("creator") == myId() || can(Perm.STAFF_MANAGE);
         LinearLayout l = form();
         l.addView(Ui.text(this, preqStageText(st), 13, "반려".equals(st) ? Ui.RED : Ui.DEEP, true));
         JSONArray it = P.optJSONArray("items");
         for (int i = 0; it != null && i < it.length(); i++) l.addView(Ui.text(this, "• " + itemCode(it.optJSONObject(i)) + it.optJSONObject(i).optString("model") + "  ×" + it.optJSONObject(i).optInt("qty"), 15, Ui.INK, false), Ui.lp(this, 4));
         addLine(l, "받을 곳", P.optString("to"));
         addLine(l, "요청한 사람", store.userName(t.optInt("creator")) + " · " + t.optString("created"));
-        addLine(l, "본사 담당", store.userName(t.optInt("assignee")));
+        addLine(l, "본사 담당", store.whoNames(t));
         addLine(l, "희망 도착일", t.optString("due"));
         addLine(l, "메모", t.optString("memo"));
         addLine(l, "발송 메모", P.optString("ship"));
@@ -7971,7 +8109,7 @@ public class MainActivity extends Activity {
             String due = t.optString("due");
             if (due.length() < 10 || !due.substring(0, 10).matches("\\d{4}-\\d{2}-\\d{2}")) continue;
             if ("완료".equals(t.optString("status")) || due.substring(0, 10).compareTo(today) < 0) continue;
-            if (!(can(Perm.TASK_VIEW_ALL) || t.optInt("assignee") == myId())) continue;
+            if (!(can(Perm.TASK_VIEW_ALL) || Store.taskHas(t, myId()))) continue;
             items.add(new Object[]{due.substring(0, 10) + " " + (dueTime(t).isEmpty() ? "99" : dueTime(t)), t, "t"});
         }
         Collections.sort(items, (a, b) -> ((String) a[0]).compareTo((String) b[0]));
@@ -7997,7 +8135,7 @@ public class MainActivity extends Activity {
     // ---------- 사용설명서 ----------
     private static final String[][] MANUAL = {
             {"처음 시작하기 · 로그인", "1. 앱을 켜면 잠깐 시작 화면이 나오고, 처음에는 로그인 화면이 나옵니다.\n2. 관리자가 등록해 둔 내 휴대폰 번호(예: 01012345678)를 입력하고 '인증번호 받기'를 누릅니다.\n3. 문자로 온 인증번호 6자리를 입력하고 '확인'을 누릅니다.\n4. 한 번 로그인하면 계속 유지됩니다. 다시 묻지 않아요.\n\n※ '등록되지 않은 번호입니다'가 나오면 관리자에게 내 번호 등록을 요청하세요.\n※ 로그아웃은 맨 아래 탭 '전체' → 맨 아래 '로그아웃'입니다. 폰을 바꾸면 같은 번호로 다시 인증하면 됩니다."},
-            {"업무 탭", "내게 요청된 업무를 확인하고 처리하는 곳입니다.\n\n■ 뒤로가기\n- 화면 왼쪽 위 ‹ 를 누르거나 폰 뒤로가기를 누르면 한 단계씩 돌아가요(하위 화면 → 전체 → 업무). 업무 탭에서는 종료할지 묻는 창이 떠요.\n\n■ 화면 구성\n- 맨 위 금색 카드와 상태 필터는 위에 고정되어 있고, 그 아래 업무 목록만 위아래로 움직여요. 카드: 남은 업무 수, 미확인·진행·보류·오늘 완료 수와 진행 막대\n- 계약 만료 알림: 만료가 3개월 안으로 남은 계약이 있으면 카드가 나타납니다. 누르면 계약 관리로 이동합니다.\n- 업무 카드: 종류(설치·AS·영업·서류·카드), 제목, 거래처, 기한, 상태\n\n■ 업무 처리\n1. 카드를 누르면 상세가 열립니다.\n2. 아래 버튼으로 상태를 바꿉니다: 진행중 / 보류, 끝나면 '처리 완료'.\n3. '완료'를 누르면 완료 메시지를 적을 수 있어요. 모든 처리 기록은 이력으로 남습니다.\n\n■ 업무 요청하기 (업무 요청 권한이 있는 사람)\n- 오른쪽 아래 + 버튼 → 제목, 종류, 거래처, 전화, 주소, 기한, 메모, 담당 직원 입력 후 '요청하기'.\n- 기한 날짜 칸을 누르면 달력이, 시간 칸을 누르면 시계가 떠서 고를 수 있어요(시간은 선택, 길게 누르면 지워져요). 고른 업무는 일정 탭 달력(점·그날 목록·다가오는 일정)에 자동으로 나타나고, 시간이 있으면 같이 보여요. 일정 추가·프로젝트 마감일도 같은 방식으로 고릅니다.\n- '가맹점 조회'를 누르면 등록된 가맹점을 검색해 선택할 수 있고, 거래처·전화·주소가 자동으로 채워집니다.\n- '전체 업무' 보기 권한이 있으면 위쪽 '내 업무 / 전체 업무' 버튼이 보입니다.\n\n■ 필터 · 일정 다시 잡기\n- 업무 상태는 미확인 → 진행중 → 완료(또는 보류) 순서예요. 요청된 업무는 '미확인'이고, 담당자가 '진행중'을 누르면 확인한 것으로 봅니다. (담당자가 업무를 처음 열어본 시각은 상세에 '열어본 시각'으로 남아요.) 예전의 '확인함'은 '진행중'으로 합쳐졌어요.\n- 업무 목록 위 '상태별로 보기' 줄에서 미완료(완료 빼고 전부) / 미확인 / 진행중 / 보류 / 완료를 눌러 골라 볼 수 있어요. 칸마다 건수가 크게 보이고, 고른 칸은 금색이에요. 내 업무·전체 업무 모두 적용됩니다. (미확인+진행중+보류 = 미완료)\n- 업무를 열면 지금 상태 버튼에 ✔ 가 붙어 어디까지 왔는지 알 수 있어요.\n- 업무를 '보류'하면 새 일정을 지금 잡을지 물어요. 업무를 열어 '📅 일정 다시 잡기'를 눌러도 되고, 날짜(달력)·시간(시계)을 고르면 기한이 바뀌면서 일정 탭 달력(점·그날 목록·다가오는 일정)도 같이 바뀝니다. 바뀐 내용은 처리 이력에 남아요.\n\n■ 가맹점 업무와 응대 기록\n- 업무를 올릴 때 '가맹점 조회'로 가맹점을 고르고 '가맹점 요청사항'을 적어 두세요.\n- '처리 완료'를 누르면 처리결과(필수)와 응대 종류를 적어요. 그러면 그 가맹점 응대 기록에 요청사항·처리결과가 자동으로 남아요(📋 업무에서 표시). 다시 완료하면 같은 기록이 고쳐져요.\n- 가맹점 정보 화면에 그 가맹점의 진행 중인 업무가 보여요.\n\n■ 용지신청·새 가맹점\n- 가맹점 요청사항 위 '＋ 용지신청'을 누르면 칸에 들어가요(다시 누르면 빠짐). 다른 내용과 같이 적어도 돼요. 완료하면 응대 기록 종류가 '용지신청'으로 남아요.\n- 가맹점 조회에서 못 찾으면 '＋ 새 가맹점 등록'을 누르세요. 찾던 상호·사업자번호가 미리 채워지고, 저장하면 이 업무에 바로 연결돼요. (가맹점 등록·수정 권한과 암호가 필요해요)"},
+            {"업무 탭", "내게 요청된 업무를 확인하고 처리하는 곳입니다.\n\n■ 뒤로가기\n- 화면 왼쪽 위 ‹ 를 누르거나 폰 뒤로가기를 누르면 한 단계씩 돌아가요(하위 화면 → 전체 → 업무). 업무 탭에서는 종료할지 묻는 창이 떠요.\n\n■ 화면 구성\n- 맨 위 금색 카드와 상태 필터는 위에 고정되어 있고, 그 아래 업무 목록만 위아래로 움직여요. 카드: 남은 업무 수, 미확인·진행·보류·오늘 완료 수와 진행 막대\n- 계약 만료 알림: 만료가 3개월 안으로 남은 계약이 있으면 카드가 나타납니다. 누르면 계약 관리로 이동합니다.\n- 업무 카드: 종류(설치·AS·영업·서류·카드), 제목, 거래처, 기한, 상태\n\n■ 업무 처리\n1. 카드를 누르면 상세가 열립니다.\n2. 아래 버튼으로 상태를 바꿉니다: 진행중 / 보류, 끝나면 '처리 완료'.\n3. '완료'를 누르면 완료 메시지를 적을 수 있어요. 모든 처리 기록은 이력으로 남습니다.\n\n■ 담당 여러 명 · 업무 나눠서 요청\n- 담당 직원 버튼을 여러 개 누르면 모두에게 같은 업무가 보이고(알림도 각자), 누구나 진행·완료를 바꿔요. 처음 고른 사람이 대표 담당이에요.\n- [＋ 업무 나눠서 담당 더 정하기]를 누르면 줄이 생겨요. 종류·업무 내용·담당을 줄마다 정해요(예: 카드 접수 → A, 물품 구매 요청 → B). 거래처·전화·주소·요청사항·기한·메모는 모든 업무에 같이 들어가고, 업무를 열면 '같이 요청한 업무'가 보여요.\n\n■ 업무 요청하기 (업무 요청 권한이 있는 사람)\n- 오른쪽 아래 + 버튼 → 제목, 종류, 거래처, 전화, 주소, 기한, 메모, 담당 직원 입력 후 '요청하기'.\n- 기한 날짜 칸을 누르면 달력이, 시간 칸을 누르면 시계가 떠서 고를 수 있어요(시간은 선택, 길게 누르면 지워져요). 고른 업무는 일정 탭 달력(점·그날 목록·다가오는 일정)에 자동으로 나타나고, 시간이 있으면 같이 보여요. 일정 추가·프로젝트 마감일도 같은 방식으로 고릅니다.\n- '가맹점 조회'를 누르면 등록된 가맹점을 검색해 선택할 수 있고, 거래처·전화·주소가 자동으로 채워집니다.\n- '전체 업무' 보기 권한이 있으면 위쪽 '내 업무 / 전체 업무' 버튼이 보입니다.\n\n■ 필터 · 일정 다시 잡기\n- 업무 상태는 미확인 → 진행중 → 완료(또는 보류) 순서예요. 요청된 업무는 '미확인'이고, 담당자가 '진행중'을 누르면 확인한 것으로 봅니다. (담당자가 업무를 처음 열어본 시각은 상세에 '열어본 시각'으로 남아요.) 예전의 '확인함'은 '진행중'으로 합쳐졌어요.\n- 업무 목록 위 '상태별로 보기' 줄에서 미완료(완료 빼고 전부) / 미확인 / 진행중 / 보류 / 완료를 눌러 골라 볼 수 있어요. 칸마다 건수가 크게 보이고, 고른 칸은 금색이에요. 내 업무·전체 업무 모두 적용됩니다. (미확인+진행중+보류 = 미완료)\n- 업무를 열면 지금 상태 버튼에 ✔ 가 붙어 어디까지 왔는지 알 수 있어요.\n- 업무를 '보류'하면 새 일정을 지금 잡을지 물어요. 업무를 열어 '📅 일정 다시 잡기'를 눌러도 되고, 날짜(달력)·시간(시계)을 고르면 기한이 바뀌면서 일정 탭 달력(점·그날 목록·다가오는 일정)도 같이 바뀝니다. 바뀐 내용은 처리 이력에 남아요.\n\n■ 가맹점 업무와 응대 기록\n- 업무를 올릴 때 '가맹점 조회'로 가맹점을 고르고 '가맹점 요청사항'을 적어 두세요.\n- '처리 완료'를 누르면 처리결과(필수)와 응대 종류를 적어요. 그러면 그 가맹점 응대 기록에 요청사항·처리결과가 자동으로 남아요(📋 업무에서 표시). 다시 완료하면 같은 기록이 고쳐져요.\n- 가맹점 정보 화면에 그 가맹점의 진행 중인 업무가 보여요.\n\n■ 용지신청·새 가맹점\n- 가맹점 요청사항 위 '＋ 용지신청'을 누르면 칸에 들어가요(다시 누르면 빠짐). 다른 내용과 같이 적어도 돼요. 완료하면 응대 기록 종류가 '용지신청'으로 남아요.\n- 가맹점 조회에서 못 찾으면 '＋ 새 가맹점 등록'을 누르세요. 찾던 상호·사업자번호가 미리 채워지고, 저장하면 이 업무에 바로 연결돼요. (가맹점 등록·수정 권한과 암호가 필요해요)"},
             {"프로젝트 탭", "여러 사람이 오래 진행하는 일을 관리합니다.\n\n1. 오른쪽 아래 + 로 프로젝트를 만듭니다 (제목, 기한, 메모, 책임자).\n2. 프로젝트를 누르면 체크리스트·진행률(%)·'점검 필요' 체크·메모를 수정할 수 있습니다.\n3. 체크리스트: 프로젝트를 만들 때 한 줄에 항목 하나씩 적거나, 열어서 '+ 항목 추가'(여러 줄 가능)로 필요한 만큼 늘려요. 개수 제한은 없어요. 항목을 체크하면 완료/전체 비율대로 진행률(%)과 막대가 자동으로 계산되고 바로 저장돼요. ✕ 로 항목을 지울 수 있어요. 체크리스트가 없으면 예전처럼 슬라이더로 직접 조절합니다.\n4. 프로젝트 목록 위 버튼으로 전체 / 진행중 / 완료(100%)를 나눠 볼 수 있어요. 100%가 된 프로젝트는 열어서 '↩ 완료 되돌리기'를 누르면 진행중으로 돌아가요(체크리스트면 마지막으로 체크한 항목이 풀리고, 직접 조절형이면 90%가 돼요). 항목 체크를 직접 풀어도 됩니다.\n5. 저장할 때마다 진행 기록이 쌓여서 누가 언제 무엇을 바꿨는지 볼 수 있어요."},
             {"채팅 탭", "■ 임시 저장\n- 쓰던 메시지는 방마다 이 폰에 저장돼서, 다른 화면에 갔다 와도 이어서 쓸 수 있어요.\n\n■ 안 읽은 글부터\n- 대화방을 열면 안 읽은 첫 글부터 보여요('여기까지 읽었어요' 줄).\n\n■ 알림\n- 채팅 알림은 방마다 1개만 떠요. 새 글이 오면 그 방 알림이 '(개수)'와 함께 바뀌고, 누르면 그 방이 열려요.\n- 전체 → 채팅 → '채팅 알림 및 소리 설정'에서 채팅 알림을, 전체 → 업무 → '업무 알림 및 소리 설정'에서 업무 알림을 켜고 꺼요.\n\n■ 안 읽은 채팅 알림띠\n- 다른 화면을 보고 있어도 위쪽에 '💬 안 읽은 채팅' 띠가 읽을 때까지 떠 있어요. 누르면 그 채팅방으로 바로 가요(알림 끈 방은 빼요).\n\n직원끼리 대화하는 곳이에요. 원하는 만큼 채팅방을 만들 수 있습니다.\n\n■ 새 채팅 만들기\n- 채팅 탭 직원 줄에는 '직원 총 N명'이 보이고, 직원이 많으면 좌우로 밀어서 화면 밖 직원도 볼 수 있어요.\n- 맨 위 '+ 새 채팅방 만들기'를 누르면 두 가지가 나와요.\n  ① 그룹 채팅방: 그룹 이름을 적고 '다음' → 초대할 직원을 체크('전체 선택'도 있어요) → '만들기'. 초대한 사람들끼리만 보이는 방이 열려요.\n  ② 1:1 채팅: 직원 한 명을 고르면 바로 대화창이 열려요. (첫 메시지를 보내야 목록에 생겨요)\n- 방이 하나도 없으면 '기본 채팅방 만들기'로 전체방·서류접수·입금확인·신규계약·AS설치·공지 방을 한 번에 만들 수 있어요.\n\n■ 대화방\n- 방을 누르면 전체 화면 대화방이 열리고, 입력줄은 맨 아래에 고정됩니다. 왼쪽 위 ‹ 또는 폰의 뒤로가기로 목록에 돌아갑니다.\n- 내 말풍선은 금색·오른쪽, 다른 사람은 흰색·왼쪽이고 옆에 이름과 프로필 사진이 나옵니다. 같은 사람이 같은 분에 이어 보내면 사진·이름은 한 번만 나와요.\n- 사람 사진을 누르면 그 직원의 프로필(이름·상태 메시지·전화번호)이 나오고, '전화하기'로 바로 걸 수 있어요.\n\n■ 답장 · 반응 · 삭제 (텔레그램처럼)\n- 말풍선을 두 번 빠르게 누르면 ❤️ 좋아요가 붙습니다. 같은 걸 다시 두 번 누르면 취소돼요.\n- 말풍선을 길게 누르면 맨 위에 이모티콘 줄(👍 ❤️ 😂 😮 😢 🙏 🔥 👏)이 뜨고, 그 아래에 답장 / 복사(글만) / 삭제(내 메시지만)가 있어요. 이모티콘을 한 번 누르면 바로 붙습니다.\n- 답장을 고르면 입력줄 위에 '○○에게 답장' 띠가 생기고, 그 상태로 보내면 말풍선 위에 인용이 붙어요. 띠의 ✕ 로 취소합니다.\n- 이미 붙은 이모티콘을 누르면 같은 목록이 떠서 다른 이모티콘으로 바꾸거나, 내 이모티콘을 한 번 더 눌러 지울 수 있어요(텔레그램처럼).\n- 삭제한 내 메시지는 대화에서 사라지고, 서버에는 기록이 보관됩니다.\n\n■ 링크\n- 글에 웹 주소(예: https://… 또는 naver.com)를 적어 보내면 파란 밑줄로 표시되고, 말풍선을 한 번 누르면 브라우저로 열립니다. 주소가 여러 개면 목록에서 고르세요. 길게 누르기·두 번 누르기는 그대로 됩니다.\n\n■ 사진·파일·이모지·스티커\n- 입력줄 왼쪽 '+' → 사진 보내기(앨범) / 사진 찍어 보내기 / 파일 보내기.\n- 사진은 자동으로 줄여서 올라가요. 대화 속 사진을 누르면 크게 보이고, '다른 앱으로 열기·저장'으로 저장할 수 있습니다.\n- 파일은 3MB까지 보낼 수 있어요(문서·엑셀·PDF용). 더 큰 파일은 지금은 보낼 수 없습니다. 파일 말풍선을 누르면 내려받아 열립니다.\n- 입력줄 오른쪽 ☺ 를 누르면 판이 열려요. 맨 위 탭: 이모지(글 사이에 들어감) / 나인이 / 복이 / 호야 / 깍이 / 도리. 스티커는 누르면 바로 전송됩니다.\n- '나인이 프렌즈'는 우리 회사 캐릭터 5마리예요(아홉꼬리 여우 나인이, 복두꺼비 복이, 아기 호랑이 호야, 까치 깍이, 다람쥐 도리). 마리당 16종, 모두 80종으로 신규계약 성공·축하·대단해·빡쳐·정신 차려·힘내와 우리 일(POS 설치, 현장 AS, 랜선 공사, 단말기 수리·도색, 토스 영업, 테이블오더, 회의, 서류, 보고서, 차에서 꿀잠 등)이 들어 있어요.\n- 예전에 보낸 나인이 스티커 메시지는 그대로 보입니다.\n\n■ 보내는 중 안내\n- 사진·파일은 인터넷이 연결돼야 올라가요. '보내는 중…'이 뜬 뒤 대화에 나타납니다. 안 나타나면 인터넷을 확인하고 다시 보내 주세요.\n\n■ 방 안 메뉴 · 검색\n- 방 위쪽 이름(또는 사진)을 누르면: 1:1은 상대 프로필, 그룹은 참여자 목록(누르면 프로필)과 '초대하기'·'이름 변경'이 나와요. 나중에 초대한 사람은 들어온 뒤의 대화부터 볼 수 있어요.\n- 오른쪽 위 🔍 는 방 안 대화 검색이에요. 단어(초성도 가능)를 치면 찾은 글이 노랗게 표시되고, ▲ ▼ 로 이전·다음 글로 넘어가요. ✕ 로 닫습니다.\n- 오른쪽 위 ⋮ 는 채팅방 설정이에요: 대화 검색 · 프로필/참여자 · 음소거 · 배경화면 변경 · 이름 변경(그룹) · 대화 내용 비우기 · 대화방 삭제.\n- 음소거는 이 폰에서 그 방 알림만 꺼요. 비우기·삭제는 '내 화면에서만' 적용돼서 다른 사람 대화에는 영향이 없고, 삭제한 방도 새 메시지가 오면 다시 나타나요. 배경화면도 내 폰에서만 바뀌어요.\n- 채팅 탭 위쪽 🔍 검색창(엔터)에 단어를 치면 직원·대화방 이름과 함께 '대화 내용 검색' 결과가 나와요. 누르면 그 방의 그 글로 바로 이동합니다.\n\n■ 안 읽은 글 표시\n- 방 목록 오른쪽에 안 읽은 글 수가 빨간 숫자로 나오고, 아래 '채팅' 탭에도 전체 합계가 나와요. 방을 열면 읽은 것으로 바뀝니다. 음소거한 방은 회색 숫자이고 탭 합계에는 넣지 않아요. 이 표시는 내 폰에서만 계산돼요.\n\n■ 1:1 비공개 대화\n- 채팅 탭 맨 위 직원 목록에서 직원을 누르거나, 🔍 검색창에 이름(초성 가능)을 적어 찾은 직원을 누르거나, 채팅에서 직원 사진을 눌러 '1:1 대화'를 누르면 대화창이 열려요.\n- 텔레그램처럼 직원을 눌렀다고 방이 바로 생기지는 않아요. 첫 메시지를 보내야 대화 목록에 나타납니다. 같은 사람과는 항상 같은 방이 열려요.\n- 이 방은 두 사람 사이의 대화라서 다른 직원에게는 내려가지 않아요(최고관리자 포함). 목록에는 상대 이름으로 보여요.\n- 답장·반응·스티커·사진·파일은 일반 방과 같이 쓸 수 있어요. (사진·파일 자체는 보관 주소를 아는 사람만 열 수 있어 사실상 두 사람만 열어요.)\n- 이 방은 이름을 바꿀 수 없고, 업데이트 전의 앱에는 보이지 않아요.\n\n※ 1:1 대화와 초대한 그룹방을 뺀 나머지 기본 채팅방(전체방 등)은 모든 직원이 볼 수 있습니다. 민감한 개인 이야기·개인정보 파일은 1:1 대화나 그룹방으로 나누세요."},
             {"일정 탭 (달력)", "한국 달력과 앞으로의 일정을 함께 봅니다.\n\n■ 달력\n- 일요일·공휴일은 빨간색, 토요일은 파란색, 오늘은 금색 원입니다. 공휴일 이름도 표시돼요. (2026~2028년 기준)\n- ‹ › 로 달을 넘기고 '오늘'을 누르면 오늘로 돌아옵니다.\n- 일정이나 업무 기한이 있는 날은 작은 금색 점이 찍혀요.\n- 날짜를 누르면 그날의 일정과 업무가 아래에 나옵니다.\n\n■ 일정 남기기\n1. 오른쪽 아래 + 버튼.\n2. 제목과 날짜를 적고, 시간은 선택입니다.\n3. '가맹점 조회·선택'을 누르면 등록된 가맹점 중에서 찾아 고릅니다 (초성 검색 가능). 고르면 사업자번호·연락처·주소·계약조건·등급이 불러와지고, 장소에는 가맹점 주소가 자동으로 들어갑니다.\n4. '추가'를 누르면 달력에 바로 표시되고, 달력 아래 '다가오는 일정'에도 올라갑니다.\n\n■ 다가오는 일정\n- 오늘부터 앞으로의 일정과 내 업무 기한이 날짜 순으로 나와서, 언제 어디로 가야 하는지 한눈에 확인할 수 있습니다.\n- 가맹점이 연결된 일정을 누르면 가맹점 상세 정보가 열립니다."},
@@ -8185,7 +8323,8 @@ public class MainActivity extends Activity {
 
     /** {버전, 날짜, 내용}. 새 버전은 맨 위에 추가. CI 가 현재 versionName 항목이 있는지 검사한다. */
     private static final String[][] CHANGELOG = {
-            {"0.4.7", "2026-11-06", "• 업무 화면 맨 위에 '📝 나인패스 결재 대기' 카드 — 누르면 결재할 문서 목록, 문서를 누르면 나인패스에서 바로 열려요"},
+            {"0.4.8", "2026-12-18", "• 업무 화면 맨 위에 '📝 나인패스 결재 대기' 카드 — 누르면 결재할 문서 목록, 문서를 누르면 나인패스에서 바로 열려요"},
+            {"0.4.7", "2026-11-10", "• 업무 담당 여러 명: 업무 요청 창에서 담당 직원을 여러 명 눌러 고르면 모두의 내 업무에 보이고, 누구나 진행·완료를 바꿀 수 있어요(처음 고른 사람이 대표 담당)\n• 업무 나눠서 요청: [＋ 업무 나눠서 담당 더 정하기]로 한 번에 여러 업무를 올려요 — 예: 카드 접수는 A, 물품 구매 요청은 B. 거래처·기한·메모는 같이 들어가고, 업무를 열면 '같이 요청한 업무'가 보여요"},
             {"0.4.6", "2026-11-06", "• 업무 종류 정리: '서류 접수'를 고르면 2단계로 카드사신규·큐밴등록을 골라요(예전 업무의 카드사서류·큐밴등록은 그대로 보여요)\n• 업무 수정: 업무를 눌러 [✏ 업무 내용 수정] — 고친 칸은 처리 이력에 남아요(요청한 사람·담당자·최고관리자)\n• 가맹점 등록·수정: 계약시작일을 고르면 종료일이 36개월 뒤로 자동으로 정해져요(24·48개월 버튼, 종료일 직접 수정 가능)"},
             {"0.4.5", "2026-11-04", "• 가맹점 수정 암호·삭제 비밀번호를 잊었을 때: 최고관리자는 '현재 암호를 잊었어요'를 체크하고 현재 암호 없이 새로 정할 수 있어요(감사 기록에 남아요)"},
             {"0.4.4", "2026-11-04", "• 정리: 최고관리자를 처음 옮길 때만 쓰던 이름 목록을 지웠어요(이제 최고관리자는 직원 정보의 최고관리자 표시로만 정해져요)"},
@@ -11758,7 +11897,7 @@ public class MainActivity extends Activity {
         StringBuilder b = new StringBuilder();
         int n = 0;
         for (JSONObject t : store.list(store.tasks())) {
-            if (t.optInt("assignee") == who && t.optString("doneAt").startsWith(date)) {
+            if (Store.taskHas(t, who) && t.optString("doneAt").startsWith(date)) {
                 b.append("· 완료 업무: [").append(t.optString("type")).append("] ").append(t.optString("title"));
                 if (!t.optString("client").isEmpty()) b.append(" (").append(t.optString("client")).append(")");
                 b.append("\n");

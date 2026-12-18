@@ -68,7 +68,7 @@ final class Alerts {
         int me = store.sessionId();
         if (me == 0) return;
         String title = null, body = null, say = null;
-        if ("tasks".equals(coll) && o.optInt("assignee") == me && o.optInt("creator") != me) {
+        if ("tasks".equals(coll) && Store.taskHas(o, me) && o.optInt("creator") != me) {
             boolean pq = o.optJSONObject("preq") != null;
             title = pq ? "물품요청이 들어왔어요" : "새 업무가 배정됐어요";
             body = o.optString("title");

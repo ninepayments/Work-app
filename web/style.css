@@ -427,3 +427,7 @@ details.man[open]{padding-bottom:12px}
 .pcnav button.navdrag{opacity:.75;outline:2px dashed var(--gold);cursor:grabbing}
 .npcard{background:#fff;border:1.5px solid var(--gold);border-radius:14px;padding:12px 14px;margin:0 0 12px;box-shadow:0 2px 8px rgba(0,0,0,.05)}.npcard>.row img{width:26px;height:26px;border-radius:7px}.npcard>.row b{font-size:16px}
 .npitem{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;border-top:1px solid #eee;background:none;padding:9px 2px;cursor:pointer;font-family:inherit;font-size:14px;color:inherit}.npitem small{display:block;color:var(--gray);font-size:12px;margin-top:2px}.npitem .go{color:var(--deep);font-weight:700;white-space:nowrap}
+.whopick{margin-top:4px}
+.whopick .wpk{font-size:13px;padding:7px 12px}
+.whopick .wpk.on::before{content:"✔ "}
+.tline{margin-top:10px}
