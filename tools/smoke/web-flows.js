@@ -27,8 +27,12 @@ srv.listen(0, async () => {
     check('업무 저장', t && t.type === '신규 설치' && t.status === '지시됨' && t.client === '회귀상회', t);
     check('업무 처리 이력', t && t.history && /업무 요청/.test(t.history[0].text), t && t.history);
     // 2. 서류 접수 + 2단계 → 저장 값 / 고르지 않으면 '서류 접수' 그대로
-    await ev(() => ACT.newTask()); await p.selectOption('#f_ty', '서류 접수'); await p.selectOption('#f_ty2', '카드사신규'); await p.fill('#f_t1', '회귀 서류'); await okBtn(); await p.waitForTimeout(200);
-    check('서류 접수 2단계 저장', await ev(() => (list('tasks').find(x => x.title === '회귀 서류') || {}).type) === '서류 접수 · 카드사신규');
+    await ev(() => ACT.newTask()); check('서류 체크칸 처음엔 숨김', await p.$eval('#f_ty2w', e => e.style.display) === 'none');
+    await p.selectOption('#f_ty', '서류 접수'); check('서류 접수 고르면 체크칸 보임', await p.$eval('#f_ty2w', e => e.style.display) !== 'none');
+    await p.check('.f_ty2c[value="카드사등록"]'); await p.fill('#f_t1', '회귀 서류'); await okBtn(); await p.waitForTimeout(200);
+    check('서류 접수 체크 하나 저장', await ev(() => (list('tasks').find(x => x.title === '회귀 서류') || {}).type) === '서류 접수 · 카드사등록');
+    await ev(() => ACT.newTask()); await p.selectOption('#f_ty', '서류 접수'); await p.check('.f_ty2c[value="카드사등록"]'); await p.check('.f_ty2c[value="큐밴등록"]'); await p.fill('#f_t1', '회귀 서류 둘'); await okBtn(); await p.waitForTimeout(200);
+    check('서류 접수 둘 다 저장', await ev(() => (list('tasks').find(x => x.title === '회귀 서류 둘') || {}).type) === '서류 접수 · 카드사등록, 큐밴등록');
     await ev(() => ACT.newTask()); await p.selectOption('#f_ty', '서류 접수'); await p.fill('#f_t1', '회귀 서류2'); await okBtn(); await p.waitForTimeout(200);
     check('서류 접수(2단계 없음) 저장', await ev(() => (list('tasks').find(x => x.title === '회귀 서류2') || {}).type) === '서류 접수');
     // 3. 상태 바꾸기·완료 (기존 흐름)
@@ -41,13 +45,28 @@ srv.listen(0, async () => {
     const old = await ev(() => { const x = create('tasks', {title: '예전 카드사', type: '카드사서류', assignee: S.uid, creator: S.uid, status: '지시됨', history: []}); put('tasks', x); return x.id; });
     await ev(id => ACT.task(id), old); check('수정 버튼 보임', !!(await p.$('[data-act="tedit"]')));
     await p.click('[data-act="tedit"]'); await p.waitForTimeout(150);
-    check('예전 종류 → 2단계로 읽힘', (await p.$eval('#f_ty', e => e.value)) + '|' + (await p.$eval('#f_ty2', e => e.value)) === '서류 접수|카드사신규');
+    check('예전 종류 → 2단계로 읽힘', (await p.$eval('#f_ty', e => e.value)) + '|' + (await p.$$eval('.f_ty2c:checked', a => a.map(x => x.value).join(','))) === '서류 접수|카드사등록');
     await okBtn(); await p.waitForTimeout(150); // 아무것도 안 고치고 저장
     const t4 = await ev(id => byId('tasks', id), old);
     check('안 고치고 저장 → 예전 값 그대로', t4.type === '카드사서류' && !(t4.history || []).some(h => /내용 수정/.test(h.text)), t4);
     await ev(id => ACT.tedit(id), old); await p.waitForTimeout(150); await p.fill('#f_m', '메모 추가'); await okBtn(); await p.waitForTimeout(150);
     const t5 = await ev(id => byId('tasks', id), old);
     check('메모만 수정 → 이력에 메모만', t5.memo === '메모 추가' && t5.type === '카드사서류' && (t5.history.slice(-1)[0] || {}).text === '내용 수정: 메모', t5);
+    // 4-2. 0.4.6~0.4.7 에 저장된 '카드사신규' 업무: 열면 카드사등록 체크, 안 고치면 그대로
+    const o2 = await ev(() => { const x = create('tasks', {title: '신규표기', type: '서류 접수 · 카드사신규', assignee: S.uid, creator: S.uid, status: '진행중', history: []}); put('tasks', x); return x.id; });
+    await ev(id => ACT.tedit(id), o2); await p.waitForTimeout(150);
+    check('카드사신규 → 카드사등록 체크', await p.$$eval('.f_ty2c:checked', a => a.map(x => x.value).join(',')) === '카드사등록');
+    await okBtn(); await p.waitForTimeout(150);
+    check('카드사신규 안 고치면 그대로', await ev(id => byId('tasks', id).type, o2) === '서류 접수 · 카드사신규');
+    // 4-3. 담당 여러 명(기존 기능): 두 명 고르면 대표 + 함께 담당
+    await ev(() => ACT.newTask()); await p.fill('#f_t1', '회귀 둘이');
+    const ids2 = await p.$$eval('#f_w .wpk', a => a.map(b => b.dataset.id));
+    if (ids2.length >= 2) {
+      for (const b of await p.$$('#f_w .wpk.on')) await b.click();
+      await p.click('#f_w .wpk[data-id="' + ids2[0] + '"]'); await p.click('#f_w .wpk[data-id="' + ids2[1] + '"]'); await okBtn(); await p.waitForTimeout(200);
+      const t6 = await ev(() => list('tasks').find(x => x.title === '회귀 둘이'));
+      check('담당 여러 명 저장', t6 && [t6.assignee].concat(t6.with || []).map(String).sort().join() === [ids2[0], ids2[1]].sort().join(), t6);
+    } else await ev(() => closeModal());
     // 5. 가맹점 수정: 저장된 계약종료일은 창을 열기만 해서는 안 바뀜, 시작일을 바꾸면 36개월
     const mid = await ev(() => { const m = list('merchants')[0]; m.cstart = '2025-01-01'; m.cend = '2027-06-30'; put('merchants', m); return m.id; });
     await ev(id => { unlockedAt = Date.now(); ACT.editMerchant(id); }, mid); await p.waitForTimeout(200);

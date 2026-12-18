@@ -7,12 +7,16 @@ const APPCHECK_KEY = ''; // App Check(reCAPTCHA v3) 사이트 키. 비어 있으
 const DEMO = location.hash === '#demo';
 const COLLS = ['users', 'tasks', 'notices', 'projects', 'events', 'merchants', 'rooms', 'msgs', 'profiles', 'mlogs', 'config', 'stock', 'contracts', 'deposits', 'costs', 'reports', 'library', 'contacts'];
 const TYPES = ['신규 설치', '방문AS', '원격AS', '영업 방문', '서류 접수', '기타']; // 예전 업무의 'AS'·'카드사 서류'·'카드사서류'·'큐밴등록' 은 그대로 보여요
-const DOC_SUBS = ['카드사신규', '큐밴등록']; // '서류 접수' 를 고르면 2단계로 고른다 → 저장은 '서류 접수 · 카드사신규' (앱과 같음)
-const typeSplit = ty => { ty = ty || '기타'; const m = /^서류 접수 · (.+)$/.exec(ty); if (m) return ['서류 접수', m[1]]; if (/^카드사 ?서류$/.test(ty)) return ['서류 접수', '카드사신규']; if (ty === '큐밴등록') return ['서류 접수', '큐밴등록']; return [ty, '']; };
+const DOC_SUBS = ['카드사등록', '큐밴등록']; // '서류 접수' 를 고르면 아래에 체크(여러 개 가능) → 저장은 '서류 접수 · 카드사등록, 큐밴등록' (앱과 같음)
+const docSub = x => x === '카드사신규' ? '카드사등록' : x; // 0.4.6~0.4.7 때 저장된 '카드사신규' 도 같은 것으로 읽는다
+// 저장된 종류 → [1단계, [2단계들]]. 예전 값 '카드사서류'·'큐밴등록' 도 서류 접수의 2단계로 본다
+const typeSplit = ty => { ty = ty || '기타'; const m = /^서류 접수 · (.+)$/.exec(ty); if (m) return ['서류 접수', m[1].split(/\s*,\s*/).filter(Boolean).map(docSub)]; if (/^카드사 ?서류$/.test(ty)) return ['서류 접수', ['카드사등록']]; if (ty === '큐밴등록') return ['서류 접수', ['큐밴등록']]; return [ty, []]; };
+const typeKey = ty => { const [a, b] = typeSplit(ty); return a + '|' + DOC_SUBS.filter(x => b.includes(x)).concat(b.filter(x => !DOC_SUBS.includes(x))).join(','); };
 const typeSelHTML = ty => { const [a, b] = typeSplit(ty); const ts = TYPES.includes(a) ? TYPES : TYPES.concat([a]);
   return '<label class="fl" for="f_ty">종류</label><select id="f_ty">' + ts.map(x => '<option' + (x === a ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select>' +
-    '<div id="f_ty2w" style="display:' + (a === '서류 접수' ? 'block' : 'none') + '"><label class="fl" for="f_ty2">서류 종류</label><select id="f_ty2"><option value="">(고르지 않음)</option>' + DOC_SUBS.map(x => '<option' + (x === b ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>'; };
-const typeVal = () => { const a = $('#f_ty').value, b = $('#f_ty2') ? $('#f_ty2').value : ''; return a === '서류 접수' && b ? a + ' · ' + b : a; };
+    '<div id="f_ty2w" class="pills" style="margin-top:6px;display:' + (a === '서류 접수' ? 'flex' : 'none') + '">' + DOC_SUBS.concat(b.filter(x => !DOC_SUBS.includes(x))).map(x => '<label class="chk" style="margin:0 12px 0 0"><input type="checkbox" class="f_ty2c" value="' + esc(x) + '"' + (b.includes(x) ? ' checked' : '') + '> ' + esc(x) + '</label>').join('') + '</div>'; };
+const typeSubs = () => Array.from(document.querySelectorAll('#modal .f_ty2c:checked')).map(x => x.value);
+const typeVal = () => { const a = $('#f_ty').value, b = typeSubs(); return a === '서류 접수' && b.length ? a + ' · ' + b.join(', ') : a; };
 // 업무 담당: assignee(대표 담당, 예전 앱 호환) + with(함께 담당, 여러 명). 함께 담당도 내 업무로 보이고 상태를 같이 바꾼다 (앱 Store.taskHas 와 같음)
 const taskWho = t => [t.assignee].concat(t.with || []).filter((v, i, a) => v && a.indexOf(v) === i);
 const taskHas = (t, u) => !!t && (t.assignee === u || (t.with || []).includes(u));
@@ -25,12 +29,12 @@ function markSeen(t) { // 미확인 업무를 담당자(함께 담당 포함)가
   tlog(t, '담당자가 열어봄'); put('tasks', t);
 }
 // 담당 직원 여러 명 고르기 (눌러서 켜고 끄기)
-const TYPES_FLAT = TYPES.flatMap(x => x === '서류 접수' ? DOC_SUBS.map(d => x + ' · ' + d).concat([x]) : [x]);
+const TYPES_FLAT = TYPES.flatMap(x => x === '서류 접수' ? DOC_SUBS.map(d => x + ' · ' + d).concat([x + ' · ' + DOC_SUBS.join(', '), x]) : [x]);
 const whoPickHTML = (id, staff, sel) => '<div class="pills whopick" id="' + id + '">' + staff.map(u => '<button type="button" class="pill wpk' + (sel.includes(u.id) ? ' on' : '') + '" data-id="' + u.id + '">' + esc(u.name) + '</button>').join('') + '</div>';
 const whoGet = el => el ? Array.from(el.querySelectorAll('.wpk.on')).map(b => Number(b.dataset.id)) : [];
 const whoSet = (el, ids) => { if (el) el.querySelectorAll('.wpk').forEach(b => b.classList.toggle('on', ids.includes(Number(b.dataset.id)))); };
 const wireWho = el => { if (el) el.querySelectorAll('.wpk').forEach(b => b.onclick = () => b.classList.toggle('on')); };
-const wireTypeSel = () => { const el = $('#f_ty'); if (el) el.addEventListener('change', () => { $('#f_ty2w').style.display = el.value === '서류 접수' ? 'block' : 'none'; }); };
+const wireTypeSel = () => { const el = $('#f_ty'); if (el) el.addEventListener('change', () => { $('#f_ty2w').style.display = el.value === '서류 접수' ? 'flex' : 'none'; }); };
 const KINDS = ['방문A/S', '원격A/S', '전화응대', '용지신청', '기타'];
 // 업무 요청 '가맹점 요청사항' 빠른 선택 버튼 — 관리자가 ☰ → 관리자 → 빠른 선택 버튼에서 바꾼다 (config key 'req_quick')
 const reqQuickDoc = () => list('config').find(c => c.key === 'req_quick');
@@ -674,7 +678,7 @@ function viewTasks(noHero) {
 }
 function taskCard(t) {
   const s = ST[t.status] || t.status; const c = stColor(t.status === '확인함' ? '진행중' : t.status);
-  const ty = (t.type || '기타').replace('신규 ', '').replace('영업 방문', '영업').replace('서류 접수 · 카드사신규', '카드').replace('서류 접수 · 큐밴등록', '큐밴').replace('서류 접수', '서류').replace('카드사 서류', '카드').replace('카드사서류', '카드').replace('큐밴등록', '큐밴').slice(0, 2);
+  const ty = (t.type || '기타').replace('신규 ', '').replace('영업 방문', '영업').replace(/^서류 접수 · (카드사신규|카드사등록)$/, '카드').replace(/^서류 접수 · 큐밴등록$/, '큐밴').replace('서류 접수', '서류').replace('카드사 서류', '카드').replace('카드사서류', '카드').replace('큐밴등록', '큐밴').slice(0, 2);
   return '<div class="card" data-act="task" data-arg="' + t.id + '"><div class="row"><div class="tile">' + esc(ty) + '</div><div class="grow"><div class="t1">' + esc(t.title) + '</div><div class="t2">' + esc((t.client ? t.client + ' · ' : '') + whoNames(t) + (t.due ? ' · ' + t.due : '')) + '</div></div><span class="chip" style="background:' + c[0] + ';color:' + c[1] + '">' + s + '</span></div></div>';
 }
 ACT.scope = a => { S.showAll = a === '1'; render(); };
@@ -762,7 +766,7 @@ ACT.newTask = (draft, editId) => {
     const more = et ? [] : moreLines(); if (more.some(x => x === null)) return;
     if (et) { // 수정: 바뀐 칸만 처리 이력에 남긴다
       const t = byId('tasks', editId); if (!t) return true;
-      const tv = typeVal(), keepTy = typeSplit(t.type).join('|') === typeSplit(tv).join('|'); // 종류를 안 바꿨으면 저장된 값(예전 '카드사서류' 등) 그대로
+      const tv = typeVal(), keepTy = typeKey(t.type) === typeKey(tv); // 종류를 안 바꿨으면 저장된 값(예전 '카드사서류' 등) 그대로
       const nv = {title: ti, type: keepTy ? t.type : tv, client: $('#f_c').value.trim(), phone: $('#f_p').value.trim(), addr: $('#f_a').value.trim(), due: d ? d + (tm ? ' ' + tm : '') : '', memo: $('#f_m').value.trim(), req: reqClean($('#f_rq').value), assignee: as};
       const NM = {title: '제목', type: '종류', client: '거래처', phone: '전화', addr: '주소', due: '기한', memo: '메모', req: '요청사항', assignee: '담당'};
       const ch = Object.keys(nv).filter(k => (t[k] || '') !== (nv[k] || ''));
@@ -812,10 +816,10 @@ ACT.newTask = (draft, editId) => {
   document.querySelectorAll('#modal .rqq').forEach(b => b.onclick = () => { const el = $('#f_rq'); el.value = toggleWord(el.value, b.dataset.w); syncQ(); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   $('#f_rq').addEventListener('input', syncQ);
   const pick = wireMerchantPicker(m => { pickedMer = m; const n = mNums(m); $('#f_c').value = m.name || ''; $('#f_p').value = n.phone || n.mobile || ''; $('#f_a').value = m.addr || ''; });
-  const ids = ['f_t1', 'f_ty', 'f_ty2', 'f_c', 'f_p', 'f_a', 'f_rq', 'f_d', 'f_tm', 'f_m'];
+  const ids = ['f_t1', 'f_ty', 'f_c', 'f_p', 'f_a', 'f_rq', 'f_d', 'f_tm', 'f_m'];
   S.mpNew = q => { // 가맹점이 없으면 여기서 바로 등록 → 저장하면 이 업무 창으로 돌아와 자동 연결
     const d = {}; ids.forEach(k => { const el = $('#' + k); if (el) d[k] = el.value; });
-    d.ws = wOrder(whoGet($('#f_w'))); d.more = Array.from(document.querySelectorAll('#modal .tline')).map(el => ({title: el.querySelector('.tl_t').value, type: el.querySelector('.tl_ty').value, ws: whoGet(el.querySelector('.whopick'))}));
+    d.ws = wOrder(whoGet($('#f_w'))); d.ty2 = typeSubs(); d.more = Array.from(document.querySelectorAll('#modal .tline')).map(el => ({title: el.querySelector('.tl_t').value, type: el.querySelector('.tl_ty').value, ws: whoGet(el.querySelector('.whopick'))}));
     newMerchantThen(q, m => { ACT.newTask(Object.assign(d, {mer: m.id}), editId); }, () => ACT.newTask(d, editId));
   };
   if (et && !draft) { // 수정: 지금 값으로 채운다
@@ -825,7 +829,7 @@ ACT.newTask = (draft, editId) => {
     const w0 = taskWho(et); whoSet($('#f_w'), w0); order.splice(0, order.length, ...w0);
     const m = et.merchant && byId('merchants', et.merchant); if (m) { pickedMer = m; const sel = $('#mpSel'); if (sel) { sel.className = 'picked'; sel.style.display = ''; sel.innerHTML = '✔ <b>' + esc(m.name) + '</b>' + (m.bizno ? ' · ' + esc(m.bizno) : ''); } }
   }
-  if (draft) { ids.forEach(k => { const el = $('#' + k); if (el && draft[k] != null) el.value = draft[k]; }); syncQ(); if (draft.ws) { whoSet($('#f_w'), draft.ws); order.splice(0, order.length, ...draft.ws); } (draft.more || []).forEach(addLine); const m = draft.mer && byId('merchants', draft.mer); if (m) pick(m); const w2 = $('#f_ty2w'); if (w2) w2.style.display = $('#f_ty').value === '서류 접수' ? 'block' : 'none'; }
+  if (draft) { ids.forEach(k => { const el = $('#' + k); if (el && draft[k] != null) el.value = draft[k]; }); syncQ(); if (draft.ws) { whoSet($('#f_w'), draft.ws); order.splice(0, order.length, ...draft.ws); } (draft.more || []).forEach(addLine); const m = draft.mer && byId('merchants', draft.mer); if (m) pick(m); const w2 = $('#f_ty2w'); if (w2) w2.style.display = $('#f_ty').value === '서류 접수' ? 'flex' : 'none'; if (draft.ty2) document.querySelectorAll('#modal .f_ty2c').forEach(c => { c.checked = draft.ty2.includes(c.value); }); }
 };
 
 // ---------- 프로젝트 ----------
@@ -3432,7 +3436,7 @@ function viewHome() {
 
 // ---------- 사용설명서 · 버전 내역 (웹) ----------
 const WEB_CHANGES = [
-  ['웹 0.7.3', '2026-12-18', ['업무 화면 맨 위에 ‘📝 나인패스 결재 대기’ 카드 — 결재할 문서 제목·기안자·종류가 보이고, 누르면 그 문서를 나인패스에서 바로 열어요']],
+  ['웹 0.7.3', '2026-12-18', ['서류 접수: 아래에 ☑ 카드사등록 ☑ 큐밴등록 체크 — 둘 다 고를 수 있어요(예전 ‘카드사신규’ 업무는 카드사등록으로 보여요)', '새 업무 요청 창의 종류가 ‘기타’로 잡히던 오류 수정(예전처럼 ‘신규 설치’)', '업무 화면 맨 위에 ‘📝 나인패스 결재 대기’ 카드 — 결재할 문서 제목·기안자·종류가 보이고, 누르면 그 문서를 나인패스에서 바로 열어요']],
   ['웹 0.7.2', '2026-11-10', ['업무 담당 여러 명: 업무 요청 창에서 담당 직원을 여러 명 눌러 고르면 모두의 내 업무에 보이고, 누구나 진행·완료를 바꿀 수 있어요(처음 고른 사람이 대표 담당)', '업무 나눠서 요청: [＋ 업무 나눠서 담당 더 정하기]로 한 번에 여러 업무를 올려요 — 예: 카드 접수는 A, 물품 구매 요청은 B. 거래처·기한·메모는 같이 들어가고, 업무를 열면 ‘같이 요청한 업무’와 그 상태가 보여요']],
   ['웹 0.7.1', '2026-11-06', ['업무 종류 정리: ‘서류 접수’를 고르면 2단계로 카드사신규·큐밴등록을 골라요(예전 업무의 카드사서류·큐밴등록은 그대로 보여요)', '업무 수정: 업무를 눌러 [✏ 수정] — 제목·종류·거래처·전화·주소·요청사항·기한·메모·담당을 고치면 처리 이력에 남아요(요청한 사람·담당자·최고관리자)', '가맹점 등록·수정: 계약시작일을 고르면 종료일이 36개월 뒤로 자동으로 정해져요. 24·48개월 버튼, 종료일 직접 수정도 돼요', 'PC 상단 메뉴 버튼을 마우스로 끌어서 순서를 바꿀 수 있어요(계정마다 저장)', 'PC 프로그램 0.1.1: 나인패스가 나인패밀리 창 안 한 칸에 열려요 — 상단 메뉴줄은 그대로, 다른 메뉴를 누르면 바로 돌아와요']],
   ['웹 0.7.0', '2026-11-04', ['가맹점 수정 암호·삭제 비밀번호를 잊었을 때: 최고관리자는 ‘현재 암호를 잊었어요’를 체크하고 현재 암호 없이 새로 정할 수 있어요(감사 기록에 남아요)']],
@@ -3621,7 +3625,7 @@ function demoSeed() {
   T({id: 11, title: 'A마트 포스 설치', type: '신규 설치', client: 'A마트', phone: '062-123-4567', assignee: 1, status: '지시됨', due: '2026-10-27 14:00'});
   T({id: 12, title: '삼영푸드 단말기 AS', type: 'AS', client: '삼영푸드', assignee: 1, status: '진행중', due: '2026-10-25'});
   T({id: 13, title: '카드사 서류 접수', type: '카드사 서류', assignee: 2, status: '완료', doneAt: todayStr() + ' 09:00', doneMsg: '접수 완료'});
-  T({id: 14, title: 'B카페 오픈 · 카드 접수', type: '서류 접수 · 카드사신규', client: 'B카페', assignee: 2, with: [1], grp: 1, status: '지시됨', due: '2026-11-12'});
+  T({id: 14, title: 'B카페 오픈 · 카드 접수', type: '서류 접수 · 카드사등록', client: 'B카페', assignee: 2, with: [1], grp: 1, status: '지시됨', due: '2026-11-12'});
   T({id: 15, title: 'B카페 오픈 · 물품 구매 요청', type: '기타', client: 'B카페', assignee: 1, grp: 1, status: '진행중', due: '2026-11-12'});
   S.data.projects.set(21, {id: 21, title: '10월 신규 가맹점 20곳', owner: 1, due: '2026-10-31', created: '2026-10-01 09:00', items: [{t: '리스트 정리', done: true}, {t: '방문 10곳', done: true}, {t: '계약 5건', done: false}], pct: 66});
   S.data.merchants.set(31, {id: 31, name: '삼영푸드', phone: '062-111-2222', addr: '광주 서구 상무대로 100', grade: 5});

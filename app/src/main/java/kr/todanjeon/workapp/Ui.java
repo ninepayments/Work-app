@@ -129,6 +129,7 @@ final class Ui {
     }
 
     static TextView typeTile(Context c, String type) {
+        if (type.startsWith("서류 접수 · ") && type.contains(",")) type = "서류 접수"; // 카드사등록·큐밴등록 둘 다면 '서류'
         switch (type) {
             case "신규 설치":
                 return tile(c, "설치", TINT, DEEP);
@@ -145,6 +146,7 @@ final class Ui {
             case "카드사 서류":
             case "카드사서류":
             case "서류 접수 · 카드사신규":
+            case "서류 접수 · 카드사등록":
                 return tile(c, "카드", Color.rgb(255, 241, 219), AMBER);
             case "큐밴등록":
             case "서류 접수 · 큐밴등록":

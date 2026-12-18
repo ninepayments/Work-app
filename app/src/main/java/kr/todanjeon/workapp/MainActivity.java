@@ -42,15 +42,23 @@ import java.util.List;
 
 public class MainActivity extends Activity {
     static final String[] TYPES = {"신규 설치", "방문AS", "원격AS", "영업 방문", "서류 접수", "기타"}; // 예전 업무의 'AS'·'카드사 서류'·'카드사서류'·'큐밴등록' 은 그대로 보여요
-    static final String[] DOC_SUBS = {"(고르지 않음)", "카드사신규", "큐밴등록"}; // '서류 접수' 를 고르면 2단계로 고른다 → 저장은 '서류 접수 · 카드사신규' (웹과 같음)
+    static final String[] DOC_SUBS = {"카드사등록", "큐밴등록"}; // '서류 접수' 를 고르면 아래에 체크(여러 개 가능) → 저장은 '서류 접수 · 카드사등록, 큐밴등록' (웹과 같음)
 
-    /** 저장된 종류 → {1단계, 2단계}. 예전 값 '카드사서류'·'큐밴등록' 도 서류 접수의 2단계로 본다 */
+    /** 저장된 종류 → {1단계, 2단계들(쉼표로, DOC_SUBS 순서)}. 예전 값 '카드사서류'·'큐밴등록', 0.4.6~0.4.7 의 '카드사신규' 도 같은 것으로 본다 */
     static String[] typeSplit(String ty) {
         if (ty == null || ty.isEmpty()) ty = "기타";
-        if (ty.startsWith("서류 접수 · ")) return new String[]{"서류 접수", ty.substring(8)};
-        if (ty.equals("카드사서류") || ty.equals("카드사 서류")) return new String[]{"서류 접수", "카드사신규"};
+        if (ty.equals("카드사서류") || ty.equals("카드사 서류")) return new String[]{"서류 접수", "카드사등록"};
         if (ty.equals("큐밴등록")) return new String[]{"서류 접수", "큐밴등록"};
-        return new String[]{ty, ""};
+        if (!ty.startsWith("서류 접수 · ")) return new String[]{ty, ""};
+        List<String> got = new ArrayList<>();
+        for (String x : ty.substring(8).split("\\s*,\\s*")) {
+            String v = "카드사신규".equals(x.trim()) ? "카드사등록" : x.trim();
+            if (!v.isEmpty() && !got.contains(v)) got.add(v);
+        }
+        List<String> out = new ArrayList<>();
+        for (String d : DOC_SUBS) if (got.contains(d)) out.add(d);
+        for (String g : got) if (!out.contains(g)) out.add(g);
+        return new String[]{"서류 접수", android.text.TextUtils.join(",", out)};
     }
     static final String[] STATUS_ACTIONS = {"진행중", "보류"};
 
@@ -1596,7 +1604,10 @@ public class MainActivity extends Activity {
     private static List<String> typesFlat() {
         List<String> r = new ArrayList<>();
         for (String x : TYPES) {
-            if ("서류 접수".equals(x)) for (int i = 1; i < DOC_SUBS.length; i++) r.add(x + " · " + DOC_SUBS[i]);
+            if ("서류 접수".equals(x)) {
+                for (String d : DOC_SUBS) r.add(x + " · " + d);
+                r.add(x + " · " + android.text.TextUtils.join(", ", DOC_SUBS));
+            }
             r.add(x);
         }
         return r;
@@ -1672,9 +1683,21 @@ public class MainActivity extends Activity {
         if (!typeList.contains(ts0[0])) typeList.add(ts0[0]); // 예전 종류('AS' 등)는 그대로 고를 수 있게
         final Spinner type = new Spinner(this);
         type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, typeList));
-        final Spinner type2 = new Spinner(this);
-        type2.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, DOC_SUBS));
-        final TextView type2L = Ui.text(this, "서류 종류", 12, Ui.GRAY, true);
+        final LinearLayout type2 = new LinearLayout(this); // 서류 접수: 카드사등록·큐밴등록 체크 (여러 개 가능)
+        final List<CheckBox> type2c = new ArrayList<>();
+        List<String> sub0 = ts0[1].isEmpty() ? new ArrayList<>() : new ArrayList<>(java.util.Arrays.asList(ts0[1].split(",")));
+        List<String> subAll = new ArrayList<>(java.util.Arrays.asList(DOC_SUBS));
+        for (String x : sub0) if (!subAll.contains(x)) subAll.add(x); // 예전에 다른 이름으로 저장된 것도 보이게
+        for (String d : subAll) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(d);
+            cb.setTextSize(15);
+            cb.setChecked(sub0.contains(d));
+            cb.setTag(d);
+            type2c.add(cb);
+            type2.addView(cb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        final TextView type2L = Ui.text(this, "서류 종류 (여러 개 고를 수 있어요)", 12, Ui.GRAY, true);
         type.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> pa, View v, int pos, long id) {
@@ -1688,7 +1711,6 @@ public class MainActivity extends Activity {
             }
         });
         type.setSelection(Math.max(0, typeList.indexOf(ts0[0])));
-        type2.setSelection(Math.max(0, java.util.Arrays.asList(DOC_SUBS).indexOf(ts0[1])));
         final EditText client = Ui.field(this, "거래처(상호)", false);
         final EditText phone = Ui.field(this, "매장 전화", false);
         phone.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
@@ -1785,7 +1807,9 @@ public class MainActivity extends Activity {
                     String dd = due.getText().toString().trim();
                     final String dueStr = dd.isEmpty() ? "" : dd + (dueT.getText().toString().trim().isEmpty() ? "" : " " + dueT.getText().toString().trim());
                     String tp1 = typeList.get(type.getSelectedItemPosition());
-                    final String tp = "서류 접수".equals(tp1) && type2.getSelectedItemPosition() > 0 ? tp1 + " · " + DOC_SUBS[type2.getSelectedItemPosition()] : tp1;
+                    List<String> subOn = new ArrayList<>();
+                    for (CheckBox cb : type2c) if (cb.isChecked()) subOn.add((String) cb.getTag());
+                    final String tp = "서류 접수".equals(tp1) && !subOn.isEmpty() ? tp1 + " · " + android.text.TextUtils.join(", ", subOn) : tp1;
                     if (et != null) {
                         String[] o2 = typeSplit(et.optString("type")), n2 = typeSplit(tp); // 종류를 안 바꿨으면 저장된 값(예전 '카드사서류' 등) 그대로
                         saveTaskEdit(et, ti, o2[0].equals(n2[0]) && o2[1].equals(n2[1]) ? et.optString("type") : tp, client.getText().toString().trim(), phone.getText().toString().trim(), addr.getText().toString().trim(),
@@ -8323,7 +8347,7 @@ public class MainActivity extends Activity {
 
     /** {버전, 날짜, 내용}. 새 버전은 맨 위에 추가. CI 가 현재 versionName 항목이 있는지 검사한다. */
     private static final String[][] CHANGELOG = {
-            {"0.4.8", "2026-12-18", "• 업무 화면 맨 위에 '📝 나인패스 결재 대기' 카드 — 누르면 결재할 문서 목록, 문서를 누르면 나인패스에서 바로 열려요"},
+            {"0.4.8", "2026-12-18", "• 서류 접수: 아래에 ☑ 카드사등록 ☑ 큐밴등록 체크 — 둘 다 고를 수 있어요(예전 '카드사신규' 업무는 카드사등록으로 보여요)\n• 새 업무 요청 창의 종류가 '기타'로 잡히던 오류 수정(예전처럼 '신규 설치')\n• 업무 화면 맨 위에 '📝 나인패스 결재 대기' 카드 — 누르면 결재할 문서 목록, 문서를 누르면 나인패스에서 바로 열려요"},
             {"0.4.7", "2026-11-10", "• 업무 담당 여러 명: 업무 요청 창에서 담당 직원을 여러 명 눌러 고르면 모두의 내 업무에 보이고, 누구나 진행·완료를 바꿀 수 있어요(처음 고른 사람이 대표 담당)\n• 업무 나눠서 요청: [＋ 업무 나눠서 담당 더 정하기]로 한 번에 여러 업무를 올려요 — 예: 카드 접수는 A, 물품 구매 요청은 B. 거래처·기한·메모는 같이 들어가고, 업무를 열면 '같이 요청한 업무'가 보여요"},
             {"0.4.6", "2026-11-06", "• 업무 종류 정리: '서류 접수'를 고르면 2단계로 카드사신규·큐밴등록을 골라요(예전 업무의 카드사서류·큐밴등록은 그대로 보여요)\n• 업무 수정: 업무를 눌러 [✏ 업무 내용 수정] — 고친 칸은 처리 이력에 남아요(요청한 사람·담당자·최고관리자)\n• 가맹점 등록·수정: 계약시작일을 고르면 종료일이 36개월 뒤로 자동으로 정해져요(24·48개월 버튼, 종료일 직접 수정 가능)"},
             {"0.4.5", "2026-11-04", "• 가맹점 수정 암호·삭제 비밀번호를 잊었을 때: 최고관리자는 '현재 암호를 잊었어요'를 체크하고 현재 암호 없이 새로 정할 수 있어요(감사 기록에 남아요)"},
